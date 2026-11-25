@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from typing import Any, Iterable
 
 from worklog_core import (
-    VALID_INTENT_TYPES, UnknownProjectError, WorklogError, _search_normalize, normalize_source,
+    VALID_INTENT_TYPES, VALID_ISSUE_STATUSES, UnknownProjectError, WorklogError, _search_normalize,
+    normalize_source,
 )
 
 
@@ -283,5 +284,58 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "example": {"node_id": "node-20261012104820-xxxxxxxx", "expected_hash": "<64位hash>",
                     "reason": "个人探索误挂业务项目"},
+    },
+    "record-issue-json": {
+        "schema": {
+            "type": "object",
+            "required": ["title", "problem"],
+            "anyOf": [{"required": ["project_id"]}, {"required": ["project"]}],
+            "properties": {
+                "project_id": {"type": "string", "description": "优先使用；来自 brief/context"},
+                "project": {"type": "string", "description": "项目名或别名"},
+                "title": {"type": "string", "minLength": 1},
+                "problem": {"type": "string", "minLength": 1, "description": "触发问题与现象"},
+                "stage": {"type": "string", "description": "发生阶段，默认 未分类"},
+                "status": {"enum": sorted(VALID_ISSUE_STATUSES), "description": "默认 待分析"},
+                "decision": {"type": "string", "description": "决策与处理"},
+                "result": {"type": "string", "description": "处理结果与验证范围"},
+                "reusable_note": {"type": "string", "description": "下次注意（精简 context 的 pitfalls 自动展示此字段）"},
+                "source_node_ids": {"type": "array", "items": {"type": "string"}},
+                "evidence_paths": {"type": "array", "items": {"type": "string"}},
+                "source_root": {"type": "string"},
+            },
+        },
+        "example": {
+            "project_id": "prj-xxxxxxxxxx",
+            "title": "导出码率过高导致上传失败",
+            "problem": "超过 10Mbps 的录播成片在平台上传时被拒收。",
+            "status": "已解决",
+            "decision": "统一压缩为 1080p 8Mbps 以内再上传。",
+            "result": "已实测通过上传校验。",
+            "reusable_note": "上架前导出成片码率控制在 8Mbps 以内，避免重复上传返工。",
+            "source_node_ids": ["node-20261012104820-xxxxxxxx"],
+        },
+    },
+    "resolve-issue-json": {
+        "schema": {
+            "type": "object",
+            "required": ["issue_id"],
+            "properties": {
+                "issue_id": {"type": "string", "description": "原问题卡的 issue_id"},
+                "status": {"enum": sorted(VALID_ISSUE_STATUSES)},
+                "decision": {"type": "string"},
+                "result": {"type": "string"},
+                "reusable_note": {"type": "string", "description": "更新后的“下次注意”"},
+                "source_node_ids": {"type": "array", "items": {"type": "string"}},
+                "evidence_paths": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        "example": {
+            "issue_id": "issue-xxxxxxxxxxxx",
+            "status": "已解决",
+            "decision": "按新统计口径统一纳入该部门人员。",
+            "result": "已完成本期补录与逐表回读核验。",
+            "reusable_note": "后续各期统一沿用新部门口径，不得再按旧配置排除。",
+        },
     },
 }

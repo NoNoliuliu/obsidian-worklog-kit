@@ -12,7 +12,7 @@
 
 ## 收件箱与个人笔记
 
-尚未确认或归属不清的内容用 `capture --text "…"` 写入 `00-收件箱/`，不进入项目、全景和周报；`inbox` 列出待处理条目。用户确认后 `triage --inbox-id … --to node|candidate|personal|discard`：node 从标准输入提供 record-intent JSON（同样预检），candidate 提供 propose-method JSON，discard 须 `--reason`。`capture --personal` 直接写入 `个人/随手记/`，只在 `search --scope personal` 中出现。
+尚未确认或归属不清的内容用 `capture --text "…" [--tag …]` 写入 `00-收件箱/`，不进入项目、全景和周报；`inbox [--tag …]` 列出待处理条目。用户确认后 `triage --inbox-id … --to node|candidate|personal|adopted|discard`：node 从标准输入提供 record-intent JSON（同样预检），candidate 提供 propose-method JSON，adopted（已合入 Skill/规则）与 discard 须 `--reason`。`capture --personal` 直接写入 `个人/随手记/`，只在 `search --scope personal` 中出现。
 
 ## 3. 经验复用
 

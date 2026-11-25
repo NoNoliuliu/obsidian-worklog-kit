@@ -22,7 +22,13 @@ from worklog_base import (
 INBOX_DIR = "00-收件箱"
 PERSONAL_NOTES_DIR = "个人/随手记"
 PENDING = "待处理"
-TRIAGE_STATUS = {"node": "已转节点", "candidate": "已转候选", "personal": "已转个人", "discard": "已丢弃"}
+TRIAGE_STATUS = {
+    "node": "已转节点",
+    "candidate": "已转候选",
+    "personal": "已转个人",
+    "adopted": "已采纳",
+    "discard": "已丢弃",
+}
 
 
 def inbox_dir(store: Any) -> Path:
@@ -72,13 +78,16 @@ def _read_item(store: Any, path: Path) -> dict[str, Any] | None:
     return {**meta, "path": path.relative_to(store.vault_root).as_posix(), "text": "\n".join(lines).strip()}
 
 
-def list_inbox(store: Any, *, status: str = PENDING) -> list[dict[str, Any]]:
+def list_inbox(store: Any, *, status: str = PENDING, tag: str = "") -> list[dict[str, Any]]:
     folder = inbox_dir(store)
     if not folder.is_dir():
         return []
     items = [item for path in sorted(folder.glob("*.md")) if (item := _read_item(store, path))]
     if status:
         items = [item for item in items if item.get("status") == status]
+    wanted_tag = str(tag or "").strip()
+    if wanted_tag:
+        items = [item for item in items if wanted_tag in (item.get("tags") or [])]
     return sorted(items, key=lambda item: str(item.get("captured_at") or ""))
 
 
@@ -101,6 +110,8 @@ def triage(
             raise WorklogError(f"条目已处理（{item.get('status')}），不重复分流")
         if to == "discard" and not reason.strip():
             raise WorklogError("丢弃须说明理由")
+        if to == "adopted" and not reason.strip():
+            raise WorklogError("标为已采纳须说明合入去向（如：已合入 XX Skill 或 AGENTS.md）")
         path = store.vault_root / item["path"]
         meta, body = _parse_frontmatter(path)
         outcome: dict[str, Any] = {"to": to, "at": _now().isoformat(), "reason": reason.strip()}

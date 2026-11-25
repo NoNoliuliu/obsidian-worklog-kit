@@ -526,7 +526,8 @@ def build_parser() -> argparse.ArgumentParser:
     capture_cmd.add_argument("--personal", action="store_true", help="写入 个人/随手记，只在 search --scope personal 中出现")
     inbox_cmd = sub.add_parser("inbox", help="列出收件箱条目")
     inbox_cmd.add_argument("--status", default=PENDING, help=f"默认 {PENDING}；all 表示全部")
-    triage_cmd = sub.add_parser("triage", help="分流收件箱条目：node/candidate 需从标准输入提供对应 JSON")
+    inbox_cmd.add_argument("--tag", default="", help="按标签筛选，如 规则候选")
+    triage_cmd = sub.add_parser("triage", help="分流收件箱条目：node/candidate 需从标准输入提供对应 JSON；adopted/discard 须写 --reason")
     triage_cmd.add_argument("--inbox-id", required=True)
     triage_cmd.add_argument("--to", choices=sorted(TRIAGE_STATUS), required=True)
     triage_cmd.add_argument("--reason", default="")
@@ -827,7 +828,7 @@ def main(argv: list[str] | None = None) -> int:
                            tags=args.tag, personal=args.personal)
             return emit({"ok": True, "item": item})
         if args.command == "inbox":
-            items = list_inbox(store, status="" if args.status == "all" else args.status)
+            items = list_inbox(store, status="" if args.status == "all" else args.status, tag=args.tag)
             return emit({"ok": True, "counts": inbox_counts(store), "items": items})
         if args.command == "triage":
             payload = json.load(sys.stdin) if args.to in {"node", "candidate"} else None

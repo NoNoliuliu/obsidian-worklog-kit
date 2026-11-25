@@ -89,14 +89,29 @@ class KnowledgeMixin:
         return meta
 
     def list_issues(self, project: str = "", statuses: Iterable[str] | None = None) -> list[dict[str, Any]]:
-        project_meta = self.get_project(project) if project else None
-        roots = [self._project_folder(project_meta) / "问题与决策"] if project_meta else list(self.vault_root.glob("项目管理/**/问题与决策"))
+        if project:
+            project_meta = self.get_project(project)
+            roots = [self._project_folder(project_meta) / "问题与决策"] if project_meta else []
+        else:
+            roots = [self._project_folder(meta) / "问题与决策" for meta in self.list_projects()]
         wanted = set(statuses or [])
         cards: list[dict[str, Any]] = []
+        seen: set[Path] = set()
+        vault_resolved = self.vault_root.resolve()
+        backups_resolved = self.backups_dir.resolve()
         for root in roots:
             if not root.exists():
                 continue
-            for path in root.glob("*.md"):
+            root_resolved = root.resolve()
+            if not root_resolved.is_relative_to(vault_resolved) or backups_resolved in root_resolved.parents:
+                continue
+            for path in sorted(root.glob("*.md")):
+                if path.is_symlink():
+                    continue
+                resolved = path.resolve()
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
                 card = self._read_experience_card(path)
                 if not card or card.get("type") != "project-issue":
                     continue
