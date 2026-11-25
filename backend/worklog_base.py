@@ -45,10 +45,10 @@ VALID_PROJECT_STATUSES = {"进行中", "已完成", "暂停", "待确认"}
 VALID_TRACK_TYPES = {"主线", "支线", "子任务"}
 VALID_RELATION_TYPES = {"顺序", "分叉", "子任务", "汇合"}
 VALID_KINDS = {"进展", "产出", "反馈", "状态变化", "计划"}
-VALID_SOURCES = {"WorkBuddy", "Claude Code", "Codex", "Doubao Work", "Qwen Office", "QoderWork",
-                 "手工记录", "历史Excel", "Obsidian历史"}
+VALID_SOURCES = {"WorkBuddy", "Claude Code", "Codex", "Doubao Work", "Qwen Office", "QoderWork", "Antigravity",
+                 "DeepSeek Harness", "手工记录", "历史Excel", "Obsidian历史"}
 SOURCE_ALIASES = {"Doubao": "Doubao Work", "豆包": "Doubao Work", "Qwen": "Qwen Office",
-                  "千问办公": "Qwen Office", "Claude": "Claude Code"}
+                  "千问办公": "Qwen Office", "Claude": "Claude Code", "DSH": "DeepSeek Harness"}
 
 
 def normalize_source(value: Any) -> str:

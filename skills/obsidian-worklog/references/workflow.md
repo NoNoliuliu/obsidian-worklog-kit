@@ -2,11 +2,11 @@
 
 ## 1. 查询项目背景
 
-先运行 `brief` 获取近期项目、其他进行中项目、等待/阻塞任务和收件箱数量；需要完整清单时用 `projects --compact --sort-by last_activity`。再按项目名运行 `context --project "项目名"`（默认精简并有字符上限，`--full` 返回总览正文、问题和方法列表），按需补查 `tasks`、`search`、`graph`。重名时先区分；状态、当前进展和下一步以最新正式字段为准，缺失事实标记待确认。项目的 `latest_summary` 只是全部有效节点中发生时间最新一条的摘要，多任务并行时不代表当天全部变动：同一项目在时间窗内有多个任务更新时，`brief` 和 `projects --compact` 会附带 `recent_task_updates`（最多 3 条，`more_task_updates` 为其余数量），需逐条说明；问“最近有什么变动”时用只读的 `changes --since 7` 按任务列出变动。
+先运行 `brief` 获取近期项目、其他进行中项目、等待/阻塞任务和收件箱数量；需要完整清单时用 `projects --compact --sort-by last_activity`。再按项目名运行 `context --project "项目名"`（默认精简并有字符上限，自动附带本项目避坑摘要 `pitfalls` 及超额计数 `pitfalls_more`，`--full` 返回总览正文、完整问题和方法列表），按需补查 `tasks`、`search`、`graph`。重名时先区分；状态、当前进展和下一步以最新正式字段为准，缺失事实标记待确认。项目的 `latest_summary` 只是全部有效节点中发生时间最新一条的摘要，多任务并行时不代表当天全部变动：同一项目在时间窗内有多个任务更新时，`brief` 和 `projects --compact` 会附带 `recent_task_updates`（最多 3 条，`more_task_updates` 为其余数量），需逐条说明；问“最近有什么变动”时用只读的 `changes --since 7` 按任务列出变动。
 
 ## 2. 归档与修订
 
-判断内容属于业务项目、单次事项、工作机制还是个人内容。核对已有项目与任务，提炼“做了什么、结果、下一步、发生日期”，再调用兼容后端的录入命令，例如 `record-intent-json`。`source` 填执行记录的 AI 工具：WorkBuddy、Claude Code、Codex、Doubao Work、Qwen Office 或 QoderWork；“豆包”“千问办公”等简称会自动归一，其他名称会被拒绝。写前预检命中时返回 `needs_confirmation` 且不写入：说明 `findings`，经用户确认后加 `acknowledged_flags` 重提。范围不确定时先 `--dry-run`。更正历史使用 `revise-node-json` 和当前哈希，保留原文；刚写错的记录用 `undo --node-id … --reason …`（或 `--last`，同一时间多条时须改用 `--node-id`）。写后复查受影响任务、项目总览及视图；出现警告时先查原因，不盲目重试。
+判断内容属于业务项目、单次事项、工作机制还是个人内容。核对已有项目与任务，提炼“做了什么、结果、下一步、发生日期”，再调用兼容后端的录入命令，例如 `record-intent-json`。`source` 填执行记录的 AI 工具：WorkBuddy、Claude Code、Codex、Doubao Work、Qwen Office、QoderWork、Antigravity 或 DeepSeek Harness；“豆包”“千问办公”“DSH”等简称会自动归一，其他名称会被拒绝。写前预检命中时返回 `needs_confirmation` 且不写入：说明 `findings`，经用户确认后加 `acknowledged_flags` 重提。范围不确定时先 `--dry-run`。更正历史使用 `revise-node-json` 和当前哈希，保留原文；刚写错的记录用 `undo --node-id … --reason …`（或 `--last`，同一时间多条时须改用 `--node-id`）。写后复查受影响任务、项目总览及视图；出现警告时先查原因，不盲目重试。
 
 新独立事项如无具体项目归属，先建立自己的可见条目（单次事项使用 `work_type=单次事项`、`project_mode=bounded`），不以分类同名或相近为由挂入隐藏总账；已有具体项目则续接该项目。隐藏总账可承接历史续记或用户明确指定的归属，不批量搬移历史。预检计划的 `display_in_views` 表示目标可见性；`hidden_project_target` 警告提示其记录不会出现在默认 `brief`、`projects`、`changes` 查询中。这是非阻断提示，不加入 `acknowledged_flags`，不需要重复确认；新独立事项应在写前选对可见归属。
 

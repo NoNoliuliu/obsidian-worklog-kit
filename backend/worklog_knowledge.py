@@ -8,6 +8,64 @@ from worklog_base import (  # noqa: F401
 )
 
 
+UNRESOLVED_ISSUE_STATUSES = {"待分析", "处理中", "待确认"}
+RESOLVED_ISSUE_STATUSES = {"已解决", "已接受"}
+PLACEHOLDER_NOTES = {"", "待补充", "待分析", "待验证", "无", "暂无", "-", "—"}
+PITFALL_LIMIT = 5
+PITFALL_NOTE_CHARS = 240
+PITFALL_TOTAL_CHARS = 900
+
+
+def _clip_line(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if limit <= 0 or len(text) <= limit else text[: max(0, limit - 1)] + "…"
+
+
+def _meaningful_note(value: Any) -> str:
+    cleaned = " ".join(str(value or "").split())
+    return "" if cleaned in PLACEHOLDER_NOTES else cleaned
+
+
+def select_pitfalls(
+    issues: Iterable[dict[str, Any]], *, limit: int = PITFALL_LIMIT,
+    note_chars: int = PITFALL_NOTE_CHARS, total_chars: int = PITFALL_TOTAL_CHARS,
+) -> tuple[list[dict[str, Any]], int]:
+    """Select compact project pitfalls: unresolved first, then resolved cards with real reusable_note."""
+    eligible: list[tuple[tuple[int, str], dict[str, Any]]] = []
+    for issue in issues:
+        status = str(issue.get("status") or "")
+        note = _meaningful_note(issue.get("reusable_note"))
+        if status in UNRESOLVED_ISSUE_STATUSES:
+            text = note or _clip_line(_meaningful_note(issue.get("problem")), 80)
+            if not text:
+                continue
+            text = f"【未解决】{text}"
+        elif status in RESOLVED_ISSUE_STATUSES and note:
+            text = note
+        else:
+            continue
+        updated = str(issue.get("updated_at") or issue.get("created_at") or "")
+        entry = {
+            "issue_id": issue.get("issue_id"),
+            "title": _clip_line(issue.get("title"), 60),
+            "status": status,
+            "note": _clip_line(text, note_chars),
+        }
+        eligible.append(((0 if status in UNRESOLVED_ISSUE_STATUSES else 1, updated), entry))
+    # Stable two-pass sort: newest first, then unresolved before resolved.
+    eligible.sort(key=lambda item: item[0][1], reverse=True)
+    eligible.sort(key=lambda item: item[0][0])
+    selected: list[dict[str, Any]] = []
+    used = 0
+    for _, entry in eligible:
+        cost = len(entry["title"]) + len(entry["note"])
+        if len(selected) >= limit or (selected and used + cost > total_chars):
+            break
+        selected.append(entry)
+        used += cost
+    return selected, len(eligible) - len(selected)
+
+
 class KnowledgeMixin:
     def _read_experience_card(self, path: Path) -> dict[str, Any] | None:
         try:
@@ -22,6 +80,12 @@ class KnowledgeMixin:
         if meta.get("type") in {"method-candidate", "reusable-method"}:
             for key, heading in {"summary": "核心做法", "steps": "操作步骤", "anti_pattern": "不适用情形"}.items():
                 meta[key] = _extract_section(body, heading)
+        if meta.get("type") == "project-issue":
+            # Expose the reusable lesson so continuation can surface it without reading the body.
+            title_match = re.search(r"^#\s+(.+)$", body, re.M)
+            meta.setdefault("title", title_match.group(1).strip() if title_match else path.stem)
+            meta["problem"] = _extract_section(body, "触发问题")
+            meta["reusable_note"] = _extract_section(body, "下次注意")
         return meta
 
     def list_issues(self, project: str = "", statuses: Iterable[str] | None = None) -> list[dict[str, Any]]:

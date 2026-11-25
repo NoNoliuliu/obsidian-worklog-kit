@@ -230,6 +230,7 @@ python3 skills/obsidian-worklog/scripts/record_worklog.py brief --pretty
 
 | 版本 | 主要变化 |
 |---|---|
+| 1.36.7 | 精简 `context` 自动附带本项目避坑摘要 `pitfalls`（问题卡自动提取 `title`/`problem`/`reusable_note`，过滤占位词）；`source` 支持 `Antigravity` 与 `DeepSeek Harness` |
 | 1.36.2 | 备份目录可配置到 Vault 之外（`backups_dir`），避免大量历史副本拖慢 Obsidian 启动 |
 | 1.36 | 收件箱与个人笔记、周报整理稿草稿（`--draft-review`、`export_ready`）、看板导出、阶段复盘草稿；`undo --last` 并列保护 |
 | 1.35 | 后端按职责拆分为多个模块；节点不再冗余保存项目级字段，并提供可回滚的迁移工具 |

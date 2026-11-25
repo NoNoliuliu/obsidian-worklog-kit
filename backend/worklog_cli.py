@@ -12,6 +12,7 @@ from settings import load_settings
 from worklog_core import WorklogError, WorklogStore
 from worklog_guard import SCHEMAS, classify_intent, intent_warnings, plan_intent, unacknowledged
 from worklog_inbox import PENDING, TRIAGE_STATUS, capture, inbox_counts, list_inbox, triage
+from worklog_knowledge import select_pitfalls
 from worklog_structure import WORK_DOMAINS
 
 
@@ -291,11 +292,14 @@ def compact_project_context(context: dict[str, Any], summary_chars: int = 500) -
     recent_nodes = context.get("recent_nodes", [])
     issues = context.get("issues", [])
     methods = context.get("available_methods", [])
+    pitfalls, pitfalls_more = select_pitfalls(issues)
     return {
         "project": select(context.get("project", {}), CONTEXT_PROJECT_FIELDS),
         "open_tasks": [select(item, CONTEXT_TASK_FIELDS) for item in open_tasks],
         "recent_nodes": [select(item, CONTEXT_NODE_FIELDS) for item in recent_nodes],
         "work_lines": [lane(item) for item in context.get("work_lines", [])],
+        "pitfalls": pitfalls,
+        **({"pitfalls_more": pitfalls_more} if pitfalls_more else {}),
         "review_count": context.get("review_count", 0),
         "meta": {
             "completed_task_count": len(completed_tasks),
@@ -347,6 +351,10 @@ def fit_compact_context(context: dict[str, Any], max_chars: int) -> dict[str, An
         meta["work_line_count"] = len(result["work_lines"])
         result["work_lines"] = result["work_lines"][:5]
         steps.append("work_lines<=5")
+    if over() and len(result.get("pitfalls", [])) > 3:
+        result["pitfalls_more"] = int(result.get("pitfalls_more") or 0) + len(result["pitfalls"]) - 3
+        result["pitfalls"] = result["pitfalls"][:3]
+        steps.append("pitfalls<=3")
     meta["truncated"] = True
     meta["truncation_steps"] = steps
     meta["omitted_recent_nodes"] = dropped
