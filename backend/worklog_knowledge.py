@@ -14,6 +14,11 @@ PLACEHOLDER_NOTES = {"", "待补充", "待分析", "待验证", "无", "暂无",
 PITFALL_LIMIT = 5
 PITFALL_NOTE_CHARS = 240
 PITFALL_TOTAL_CHARS = 900
+# Peer-project pitfalls ("related_pitfalls") reuse select_pitfalls with a smaller quota.
+RELATED_PITFALL_LIMIT = 3
+RELATED_PITFALL_NOTE_CHARS = 160
+RELATED_PITFALL_TOTAL_CHARS = 600
+SERIES_MIN_CHARS = 4
 
 
 def _clip_line(value: Any, limit: int) -> str:
@@ -66,7 +71,49 @@ def select_pitfalls(
     return selected, len(eligible) - len(selected)
 
 
+def _series_keys(project: dict[str, Any]) -> set[str]:
+    keys = {_normalize(str(value)) for value in [project.get("name"), *(project.get("aliases") or [])]}
+    return {key for key in keys if len(key) >= SERIES_MIN_CHARS}
+
+
+def related_projects(project: dict[str, Any], projects: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Peer projects of the same type: same work_category, or the same series (name/alias containment)."""
+    own_id = project.get("project_id")
+    category = str(project.get("work_category") or "").strip()
+    keys = _series_keys(project)
+    result = []
+    for other in projects:
+        if other.get("project_id") == own_id:
+            continue
+        same_category = bool(category) and str(other.get("work_category") or "").strip() == category
+        other_keys = _series_keys(other)
+        same_series = any(a in b or b in a for a in keys for b in other_keys)
+        if same_category or same_series:
+            result.append(other)
+    return result
+
+
+def select_related_pitfalls(
+    project: dict[str, Any], projects: Iterable[dict[str, Any]], issues: Iterable[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int]:
+    """Pitfalls from peer projects, chosen by the same select_pitfalls rules, tagged with the source project."""
+    peers = {item.get("project_id"): item.get("name") for item in related_projects(project, projects)}
+    pool = [issue for issue in issues if issue.get("project_id") in peers]
+    selected, more = select_pitfalls(
+        pool, limit=RELATED_PITFALL_LIMIT, note_chars=RELATED_PITFALL_NOTE_CHARS,
+        total_chars=RELATED_PITFALL_TOTAL_CHARS,
+    )
+    by_id = {issue.get("issue_id"): issue for issue in pool}
+    for entry in selected:
+        source = by_id.get(entry["issue_id"], {})
+        entry["project"] = source.get("project_name") or peers.get(source.get("project_id"), "")
+    return selected, more
+
+
 class KnowledgeMixin:
+    def related_pitfalls(self, project: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+        return select_related_pitfalls(project, self.list_projects(), self.list_issues())
+
     def _read_experience_card(self, path: Path) -> dict[str, Any] | None:
         try:
             meta, body = _parse_frontmatter(path)

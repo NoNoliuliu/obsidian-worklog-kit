@@ -13,6 +13,10 @@ from worklog_core import WorklogError, WorklogStore
 from worklog_guard import SCHEMAS, classify_intent, intent_warnings, plan_intent, unacknowledged
 from worklog_inbox import PENDING, TRIAGE_STATUS, capture, inbox_counts, list_inbox, triage
 from worklog_knowledge import select_pitfalls
+
+BRIEF_PITFALL_LIMIT = 2
+BRIEF_PITFALL_NOTE_CHARS = 120
+BRIEF_PITFALL_TOTAL_CHARS = 360
 from worklog_structure import WORK_DOMAINS
 
 
@@ -300,6 +304,8 @@ def compact_project_context(context: dict[str, Any], summary_chars: int = 500) -
         "work_lines": [lane(item) for item in context.get("work_lines", [])],
         "pitfalls": pitfalls,
         **({"pitfalls_more": pitfalls_more} if pitfalls_more else {}),
+        **({"related_pitfalls": context["related_pitfalls"]} if context.get("related_pitfalls") else {}),
+        **({"related_pitfalls_more": context["related_pitfalls_more"]} if context.get("related_pitfalls_more") else {}),
         "review_count": context.get("review_count", 0),
         "meta": {
             "completed_task_count": len(completed_tasks),
@@ -329,6 +335,11 @@ def fit_compact_context(context: dict[str, Any], max_chars: int) -> dict[str, An
 
     def over() -> bool:
         return _json_size(result) > budget
+
+    # Peer-project pitfalls are the first thing to go; the project's own pitfalls follow the old rules.
+    if over() and result.get("related_pitfalls"):
+        meta["omitted_related_pitfalls"] = len(result.pop("related_pitfalls")) + int(result.pop("related_pitfalls_more", 0) or 0)
+        steps.append("related_pitfalls-dropped")
 
     for limit in (240, 120):
         for node in result.get("recent_nodes", []):
@@ -365,10 +376,23 @@ def fit_compact_context(context: dict[str, Any], max_chars: int) -> dict[str, An
 def build_brief(
     projects: list[dict[str, Any]], tasks: list[dict[str, Any]], *, since_days: int = 7,
     today: date | None = None, summary_chars: int = 80, review_count: int = 0, inbox_pending: int = 0,
-    nodes: list[dict[str, Any]] | None = None,
+    nodes: list[dict[str, Any]] | None = None, issues: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Smallest useful overview: recently active visible projects plus waiting or blocked tasks."""
     visible = [item for item in projects if item.get("display_in_views", True)]
+    issues_by_project: dict[Any, list[dict[str, Any]]] = {}
+    for issue in issues or []:
+        issues_by_project.setdefault(issue.get("project_id"), []).append(issue)
+    name_to_id = {item.get("name"): item.get("project_id") for item in visible}
+
+    def with_pitfalls(row: dict[str, Any]) -> dict[str, Any]:
+        selected, _ = select_pitfalls(
+            issues_by_project.get(name_to_id.get(row.get("name")), []), limit=BRIEF_PITFALL_LIMIT,
+            note_chars=BRIEF_PITFALL_NOTE_CHARS, total_chars=BRIEF_PITFALL_TOTAL_CHARS,
+        )
+        if selected:
+            row["pitfalls"] = [{key: item[key] for key in ("issue_id", "title", "note")} for item in selected]
+        return row
     updates = recent_task_updates(
         tasks, nodes or [], since=(today or date.today()) - timedelta(days=since_days),
         summary_chars=summary_chars,
@@ -393,12 +417,13 @@ def build_brief(
     return {
         "since_days": since_days,
         "recent_projects": [
-            {key: item[key] for key in ("name", "project_status", "last_activity_at", "latest_summary", "next_action",
-                                        "open_task_count", "recent_task_updates", "more_task_updates") if key in item}
+            with_pitfalls({key: item[key] for key in ("name", "project_status", "last_activity_at", "latest_summary", "next_action",
+                                                      "open_task_count", "recent_task_updates", "more_task_updates") if key in item})
             for item in recent
         ],
         "other_active_projects": [
-            {"name": item.get("name"), "project_status": item.get("project_status"), "last_activity_at": item.get("last_activity_at")}
+            with_pitfalls({"name": item.get("name"), "project_status": item.get("project_status"),
+                           "last_activity_at": item.get("last_activity_at")})
             for item in other_active
         ],
         "waiting_or_blocked_tasks": waiting,
@@ -721,15 +746,29 @@ def main(argv: list[str] | None = None) -> int:
             brief_result = build_brief(
                 store.list_projects(), store.list_tasks(), since_days=args.since_days,
                 summary_chars=args.summary_chars, review_count=review_count,
-                inbox_pending=inbox_counts(store).get(PENDING, 0), nodes=all_nodes,
+                inbox_pending=inbox_counts(store).get(PENDING, 0), nodes=all_nodes, issues=store.list_issues(),
             )
             return emit({"ok": True, "brief": brief_result}, compact=not args.pretty)
         if args.command == "context":
             overview_limit = args.max_chars if args.full and args.max_chars else FULL_CONTEXT_MAX_CHARS
             with store.timed_stage("command_context"):
                 context_result = store.project_context(args.project, args.recent, overview_limit)
+            # Same select_pitfalls output in compact and --full modes; --full keeps the raw issues too.
+            own_pitfalls, own_more = select_pitfalls(context_result.get("issues", []))
+            related, related_more = store.related_pitfalls(context_result["project"])
             if args.full:
+                context_result["pitfalls"] = own_pitfalls
+                if own_more:
+                    context_result["pitfalls_more"] = own_more
+                if related:
+                    context_result["related_pitfalls"] = related
+                if related_more:
+                    context_result["related_pitfalls_more"] = related_more
                 return emit({"ok": True, "context": context_result}, compact=compact_json_output(args))
+            if related:
+                context_result["related_pitfalls"] = related
+            if related_more:
+                context_result["related_pitfalls_more"] = related_more
             context_result = fit_compact_context(
                 compact_project_context(context_result),
                 CONTEXT_MAX_CHARS if args.max_chars is None else args.max_chars,
@@ -798,7 +837,10 @@ def main(argv: list[str] | None = None) -> int:
                 work_domain=args.work_domain, work_category=args.work_category,
                 work_type=args.work_type, project_mode=args.project_mode,
             )
-            return emit({"ok": True, "project": project})
+            related, related_more = store.related_pitfalls(project)
+            return emit({"ok": True, "project": project,
+                         **({"related_pitfalls": related} if related else {}),
+                         **({"related_pitfalls_more": related_more} if related_more else {})})
         if args.command == "setup-project-experience":
             return emit({"ok": True, "experience": store.initialize_project_experience(args.project, args.source_root)})
         if args.command == "index-project-materials":

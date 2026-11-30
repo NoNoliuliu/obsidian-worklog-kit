@@ -51,7 +51,7 @@ Obsidian Worklog 是一套“AI 工作记录与周报系统”：一个可被 Cl
 ## 功能一览
 
 ### 1. 快速恢复工作背景
-- `brief`：约 4K 字符的最小概览——近 7 天活跃项目、其他进行中项目、等待/阻塞任务、待确认记录与收件箱数量。
+- `brief`：约 4–6K 字符的最小概览——近 7 天活跃项目、其他进行中项目（有问题卡的附最多 2 条避坑摘要 `pitfalls`）、等待/阻塞任务、待确认记录与收件箱数量。
 - `context --project`：单个项目的任务、最近进展和工作线；默认精简并有字符上限，`--full` 返回总览正文、问题与方法列表。
 - `projects`、`tasks`、`graph`：项目清单（默认只含可见项目）、任务状态、主线与支线关系。
 
@@ -230,6 +230,7 @@ python3 skills/obsidian-worklog/scripts/record_worklog.py brief --pretty
 
 | 版本 | 主要变化 |
 |---|---|
+| 1.36.9 | `context --full` 与精简模式同口径返回 `pitfalls`；`brief` 每项目附最多 2 条避坑摘要；新增同类项目（同类别或同系列）避坑借鉴 `related_pitfalls`，`context` 与 `add-project` 返回 |
 | 1.36.8 | 修复 `list_issues`/`resolve-issue-json` 跨领域查找；`schema --command` 补齐 `record-issue-json`/`resolve-issue-json`；`inbox --tag` 过滤与 `triage --to adopted`（已采纳） |
 | 1.36.7 | 精简 `context` 自动附带本项目避坑摘要 `pitfalls`（问题卡自动提取 `title`/`problem`/`reusable_note`，过滤占位词）；`source` 支持 `Antigravity` 与 `DeepSeek Harness` |
 | 1.36.2 | 备份目录可配置到 Vault 之外（`backups_dir`），避免大量历史副本拖慢 Obsidian 启动 |
