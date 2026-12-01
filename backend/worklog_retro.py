@@ -1,6 +1,6 @@
 """Read-only stage retrospective: gather one work line's evidence and draft a method candidate.
 
-Nothing is written. The draft follows ``propose-method-json`` so the assistant can
+Nothing is written. The draft follows ``method --action propose`` so the assistant can
 fill in the conclusion, show it to the user and submit it only after confirmation.
 """
 from __future__ import annotations
@@ -78,5 +78,5 @@ def build_retro(
             "source_issue_ids": [issue.get("issue_id") for issue in issues if issue.get("issue_id")],
             "evidence_paths": evidence_paths,
         },
-        "note": "只读草稿，未写入。提炼结论并经用户确认后，用 propose-method-json 提交 candidate_draft。",
+        "note": "只读草稿，未写入。提炼结论并经用户确认后，用 method --action propose 提交 candidate_draft。",
     }

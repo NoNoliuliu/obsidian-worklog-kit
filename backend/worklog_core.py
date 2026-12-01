@@ -956,7 +956,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
     def _close_predecessors(self, predecessor_ids: list[str], successor_time: str) -> None:
         for node_id in predecessor_ids:
             previous = self.get_node(node_id)
-            if not previous or previous.get("status") == "已完成":
+            # keep_open marks work that continues in parallel after a successor appears.
+            if not previous or previous.get("status") == "已完成" or previous.get("keep_open"):
                 continue
             history = list(previous.get("status_history") or [])
             history.append({
@@ -1510,6 +1511,12 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         old = self.get_node(node_id)
         if not old:
             raise WorklogError(f"节点不存在：{node_id}")
+        if old.get("excluded"):
+            raise WorklogError(f"节点已被排除，不能修订：{node_id}")
+        newer = [item["node_id"] for item in self.list_nodes(effective_only=False) if item.get("supersedes") == node_id]
+        if newer:
+            # Revising an old version would fork the revision chain into two "latest" nodes.
+            raise ConflictError(f"该节点已被修订为 {newer[0]}；请用 node --node-id 读取最新版本后再修订")
         payload = {
             "project": changes.get("project_id") or old["project_id"],
             "summary": changes.get("summary", old["summary"]),

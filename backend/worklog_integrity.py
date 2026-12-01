@@ -29,6 +29,12 @@ class IntegrityMixin:
         ):
             issues[label].extend(duplicates(items, key))
 
+        for parent_id, children in self._revision_forks(nodes).items():
+            issues["revision_forks"].append({
+                "superseded_node_id": parent_id, "node_ids": [item.get("node_id") for item in children],
+                "project": children[0].get("project_name"),
+            })
+
         project_by_id = {item.get("project_id"): item for item in projects}
         task_by_id = {item.get("task_id"): item for item in tasks}
         node_by_id = {item.get("node_id"): item for item in nodes}
@@ -129,6 +135,17 @@ class IntegrityMixin:
             "errors": errors,
             "warnings": warnings,
         }
+
+    @staticmethod
+    def _revision_forks(nodes: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        """Nodes revised more than once from the same version: two "latest" versions at once."""
+        children: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for node in nodes:
+            parent = str(node.get("supersedes") or "")
+            if parent and not node.get("excluded"):
+                children[parent].append(node)
+        return {parent: sorted(items, key=lambda item: str(item.get("created_at") or ""))
+                for parent, items in children.items() if len(items) > 1}
 
     def repair_integrity(self, *, views_only: bool = False) -> dict[str, Any]:
         """Repair mechanical integrity faults while preserving an auditable copy."""
@@ -233,6 +250,26 @@ class IntegrityMixin:
                 meta["integrity_repaired_at"] = _now().isoformat()
                 _atomic_write(path, f"---\n{_safe_yaml(meta)}\n---\n\n{body.lstrip()}")
                 changed.append({"kind": "missing_predecessor", "path": str(path), "backup": str(target)})
+
+            # Revision forks: keep the most recently written version, exclude the others (not the whole chain).
+            self._invalidate_node_cache()
+            for parent_id, versions in self._revision_forks(self.list_nodes(effective_only=False)).items():
+                keep = versions[-1]
+                for version in versions[:-1]:
+                    path = Path(version["path"])
+                    target = backup_dir / path.relative_to(self.vault_root)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if not target.exists():
+                        shutil.copy2(path, target)
+                    meta, body = _parse_frontmatter(path)
+                    meta.update({
+                        "visibility": "已排除", "excluded": True, "include_in_report": False, "muted": False,
+                        "exclusion_reason": f"完整性修复：修订分叉，保留较新的版本 {keep.get('node_id')}",
+                        "integrity_repaired_at": _now().isoformat(),
+                    })
+                    _atomic_write(path, f"---\n{_safe_yaml(meta)}\n---\n\n{body.lstrip()}")
+                    changed.append({"kind": "revision_fork", "path": str(path), "backup": str(target),
+                                    "kept": keep.get("node_id"), "superseded": parent_id})
 
             self._invalidate_node_cache()
             effective_nodes = self.list_nodes()
