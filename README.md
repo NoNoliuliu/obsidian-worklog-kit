@@ -230,6 +230,7 @@ python3 skills/obsidian-worklog/scripts/record_worklog.py brief --pretty
 
 | 版本 | 主要变化 |
 |---|---|
+| 1.37.1 | 项目总览同步区块的最新进度与下一步与项目摘要同口径（主线优先、跳过只留档节点） |
 | 1.37.0 | 项目摘要按主线取，支线不顶掉摘要（`summary_scope` 可恢复旧口径）；`revise-node-json` 不改任务/项目状态，已完成项目不被自动重开；新增节点只留档 `muted`（不进摘要、周报和近期进展，保留记录） |
 | 1.36.9 | `context --full` 与精简模式同口径返回 `pitfalls`；`brief` 每项目附最多 2 条避坑摘要；新增同类项目（同类别或同系列）避坑借鉴 `related_pitfalls`，`context` 与 `add-project` 返回 |
 | 1.36.8 | 修复 `list_issues`/`resolve-issue-json` 跨领域查找；`schema --command` 补齐 `record-issue-json`/`resolve-issue-json`；`inbox --tag` 过滤与 `triage --to adopted`（已采纳） |

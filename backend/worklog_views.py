@@ -655,7 +655,9 @@ views:
         overview = self._overview_file(project)
         if not overview or not overview.exists():
             return
-        nodes = self.list_nodes(project_id=project["project_id"])[:10]
+        project_nodes = self.list_nodes(project_id=project["project_id"])
+        nodes = project_nodes[:10]
+        headline = headline_node(project_nodes, project)
         tasks = self.list_tasks(project["project_id"])
         open_tasks = [item for item in tasks if item.get("status") != "已完成"]
         issues = self.list_issues(project["project_id"])
@@ -676,8 +678,8 @@ views:
             "> 当前状态、进展和下一步以本区块为准；区块外正文保留项目背景与历史说明。",
             "",
             f"- **项目状态**：{project.get('project_status', '进行中')}",
-            f"- **最新进度**：{_clean_cell(latest.get('summary', '暂无记录')) if latest else '暂无记录'}",
-            f"- **下一步动作**：{_clean_cell(latest.get('next_action', '无')) if latest and latest.get('next_action') else '无'}",
+            f"- **最新进度**：{_clean_cell(headline.get('summary', '暂无记录')) if headline else '暂无记录'}",
+            f"- **下一步动作**：{_clean_cell(headline.get('next_action', '无')) if headline and headline.get('next_action') else '无'}",
             f"- **最近更新**：{str(latest.get('occurred_at', ''))[:16].replace('T', ' ') if latest else '暂无记录'}",
             f"- **工作关系图**：[[{self._canvas_path(project['name']).relative_to(self.vault_root).with_suffix('').as_posix()}|打开主线与支线图]]",
             "",
