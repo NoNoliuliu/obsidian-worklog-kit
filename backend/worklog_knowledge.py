@@ -110,9 +110,68 @@ def select_related_pitfalls(
     return selected, more
 
 
+RELATED_METHOD_LIMIT = 3
+RELATED_METHOD_SCENARIO_CHARS = 120
+# Words too generic to say two pieces of work are alike.
+_GENERIC_KEYWORDS = set("培训 项目 流程 工作 方法 管理 支持 数据 内容 配置 发布 系统 平台 学院 优化 汇报 提报 行动 年度 专项 经验 复用 体系".split())
+
+
+def _keywords(text: str) -> set[str]:
+    """Chinese bigrams plus ASCII words of 3+ letters, minus generic words and digits."""
+    words: set[str] = set()
+    for run in re.findall(r"[\u4e00-\u9fff]+", text):
+        words.update(run[i:i + 2] for i in range(len(run) - 1))
+    words.update(word.upper() for word in re.findall(r"[A-Za-z]{3,}", text))
+    return words - _GENERIC_KEYWORDS - {"WIN"}
+
+
+def method_title(method: dict[str, Any]) -> str:
+    stem = Path(str(method.get("path") or "")).stem
+    return re.sub(r"^method-[0-9a-f]+-", "", stem) or str(method.get("method_id") or "")
+
+
+def select_related_methods(
+    project: dict[str, Any], projects: Iterable[dict[str, Any]], methods: Iterable[dict[str, Any]],
+    *, limit: int = RELATED_METHOD_LIMIT,
+) -> tuple[list[dict[str, Any]], int]:
+    """Formal methods worth knowing before working on ``project``.
+
+    Ranked: methods distilled from this project, then from peer projects (same
+    category or series, as related_pitfalls), then methods whose title or
+    applicable_scenarios share specific keywords with the project name.
+    """
+    peers = {item.get("project_id") for item in related_projects(project, projects)}
+    own_words = _keywords(" ".join([str(project.get("name") or ""), *(project.get("aliases") or [])]))
+    ranked: list[tuple[int, str, dict[str, Any]]] = []
+    for method in methods:
+        title = method_title(method)
+        scenarios = str(method.get("applicable_scenarios") or "")
+        if method.get("project_id") == project.get("project_id"):
+            relation, tier = "本项目", 3
+        elif method.get("project_id") in peers:
+            relation, tier = "同类项目", 2
+        else:
+            shared = own_words & _keywords(title + " " + scenarios)
+            if not (len(shared) >= 2 or own_words & _keywords(title)):
+                continue
+            relation, tier = "场景相近", 1
+        ranked.append((tier, str(method.get("confirmed_at") or method.get("created_at") or ""), {
+            "method_id": method.get("method_id"),
+            "title": _clip_line(title, 60),
+            "applicable_scenarios": _clip_line(scenarios, RELATED_METHOD_SCENARIO_CHARS),
+            "relation": relation,
+            "project": method.get("project_name") or "",
+        }))
+    ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [entry for _, _, entry in ranked[:limit]], max(0, len(ranked) - limit)
+
+
 class KnowledgeMixin:
     def related_pitfalls(self, project: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
         return select_related_pitfalls(project, self.list_projects(), self.list_issues())
+
+    def related_methods(self, project: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+        return select_related_methods(project, self.list_projects(), self.list_methods(status="正式"))
 
     def _read_experience_card(self, path: Path) -> dict[str, Any] | None:
         try:

@@ -220,6 +220,7 @@ python3 skills/obsidian-worklog/scripts/record_worklog.py brief --pretty
 
 | 版本 | 主要变化 |
 |---|---|
+| 1.41.0 | `context` 与 `add-project` 自动带出相关正式方法 `related_methods`（本项目 → 同类项目 → 场景相近，最多 3 条） |
 | 1.40.0 | 文档精简；删除旧命令（`record`、`record-json`、`add-task`、`exclude-node-json`、收件箱 `capture`/`inbox`/`triage` 等，调用时提示替代写法）；方法类合并为 `method --action`；`--help` 只列日常命令；摘要与状态统一由 `worklog_derived` 计算；节点显示开关统一为 `visibility` |
 | 1.37.1 | 项目总览同步区块的最新进度与下一步与项目摘要同口径（主线优先、跳过只留档节点） |
 | 1.37.0 | 项目摘要按主线取，支线不顶掉摘要（`summary_scope` 可恢复旧口径）；`revise-node-json` 不改任务/项目状态，已完成项目不被自动重开；新增节点只留档 `muted`（不进摘要、周报和近期进展，保留记录） |

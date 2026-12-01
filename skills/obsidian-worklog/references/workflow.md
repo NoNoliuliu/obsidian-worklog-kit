@@ -12,7 +12,7 @@
 
 ## 3. 经验复用
 
-经验只有两个去处：本项目问题卡（`record-issue-json`，读项目时经 `pitfalls` / `related_pitfalls` 自动带出本项目与同类项目的避坑），以及跨项目正式方法（统一用 `method --action list|propose|confirm|revise|refresh-index`，`method --method-id` 读取）。没有收件箱。
+经验只有两个去处：本项目问题卡（`record-issue-json`，读项目时经 `pitfalls` / `related_pitfalls` 自动带出本项目与同类项目的避坑），以及跨项目正式方法（统一用 `method --action list|propose|confirm|revise|refresh-index`，`method --method-id` 读取）。读项目时 `context` 还会附 `related_methods`：本项目沉淀的方法优先，其次同类项目、再次场景相近，最多 3 条；照做前用 `method --method-id` 读全文。没有收件箱。
 
 读取最新背景 → 按任务或症状检索历史问题与方法 → 阅读适用条件和证据 → 在本次方案中采用可用检查点 → 验证结果 → 记录新增例外或改进。命中历史经验只是线索，不证明本次根因。正式方法候选在用户批准具体版本后确认。阶段收尾可先运行只读 `retro --project "项目名" [--lane …] [--since …] [--limit 30]`，获得时间线、反馈/阻塞信号、问题卡和 propose-method-json 格式草稿。
 

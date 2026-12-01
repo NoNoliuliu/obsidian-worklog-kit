@@ -356,6 +356,8 @@ def compact_project_context(context: dict[str, Any], summary_chars: int = 500) -
         "pitfalls": pitfalls,
         **({"pitfalls_more": pitfalls_more} if pitfalls_more else {}),
         **({"related_pitfalls": context["related_pitfalls"]} if context.get("related_pitfalls") else {}),
+        **({"related_methods": context["related_methods"]} if context.get("related_methods") else {}),
+        **({"related_methods_more": context["related_methods_more"]} if context.get("related_methods_more") else {}),
         **({"related_pitfalls_more": context["related_pitfalls_more"]} if context.get("related_pitfalls_more") else {}),
         "review_count": context.get("review_count", 0),
         "meta": {
@@ -387,7 +389,10 @@ def fit_compact_context(context: dict[str, Any], max_chars: int) -> dict[str, An
     def over() -> bool:
         return _json_size(result) > budget
 
-    # Peer-project pitfalls are the first thing to go; the project's own pitfalls follow the old rules.
+    # Related methods, then peer-project pitfalls, are the first things to go.
+    if over() and result.get("related_methods"):
+        meta["omitted_related_methods"] = len(result.pop("related_methods")) + int(result.pop("related_methods_more", 0) or 0)
+        steps.append("related_methods-dropped")
     if over() and result.get("related_pitfalls"):
         meta["omitted_related_pitfalls"] = len(result.pop("related_pitfalls")) + int(result.pop("related_pitfalls_more", 0) or 0)
         steps.append("related_pitfalls-dropped")
@@ -762,6 +767,11 @@ def main(argv: list[str] | None = None) -> int:
             # Same select_pitfalls output in compact and --full modes; --full keeps the raw issues too.
             own_pitfalls, own_more = select_pitfalls(context_result.get("issues", []))
             related, related_more = store.related_pitfalls(context_result["project"])
+            methods, methods_more = store.related_methods(context_result["project"])
+            if methods:
+                context_result["related_methods"] = methods
+            if methods_more:
+                context_result["related_methods_more"] = methods_more
             if args.full:
                 context_result["pitfalls"] = own_pitfalls
                 if own_more:
@@ -844,9 +854,12 @@ def main(argv: list[str] | None = None) -> int:
                 work_type=args.work_type, project_mode=args.project_mode,
             )
             related, related_more = store.related_pitfalls(project)
+            methods, methods_more = store.related_methods(project)
             return emit({"ok": True, "project": project,
                          **({"related_pitfalls": related} if related else {}),
-                         **({"related_pitfalls_more": related_more} if related_more else {})})
+                         **({"related_pitfalls_more": related_more} if related_more else {}),
+                         **({"related_methods": methods} if methods else {}),
+                         **({"related_methods_more": methods_more} if methods_more else {})})
         if args.command == "setup-project-experience":
             return emit({"ok": True, "experience": store.initialize_project_experience(args.project, args.source_root)})
         if args.command == "index-project-materials":
