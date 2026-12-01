@@ -12,6 +12,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Iterable
 
+from worklog_base import new_project_spec  # noqa: E402
 from worklog_core import (
     VALID_INTENT_TYPES, VALID_ISSUE_STATUSES, UnknownProjectError, WorklogError, _search_normalize,
     normalize_source,
@@ -28,6 +29,10 @@ BACKLOG_PATTERN = re.compile(r"先记录[、，,]?\s*(?:之后|以后|后续|再
 INTERNAL_ADMIN_PATTERN = re.compile(
     r"归类调整|分类调整|重新分类|view_tags|overview\s*路径|内部结构调整|台账结构|仅为内部|不计入业务进展"
 )
+PROCESS_STEP_PATTERN = re.compile(
+    r"(?:创建|新建|建立|整理|重命名)[^。；\n]{0,12}(?:本地目录|本地文件夹|文件夹|子目录|目录结构|本地文件)"
+    r"|(?:本地|电脑上?)[^。；\n]{0,8}(?:创建|新建|建立)[^。；\n]{0,8}目录"
+)
 CHASE_PATTERN = re.compile(r"催办|催促|督促|追问|催一下")
 PERSONAL_PATTERN = re.compile(
     r"个人探索|个人学习|私人|个人笔记|学习笔记|发布\s*Skill|Skill\s*(?:发布|同步|版本)|工作机制|归档规则|AI\s*协同规则",
@@ -39,6 +44,7 @@ FLAG_MESSAGES = {
     "placeholder_summary": "摘要像测试或占位内容",
     "backlog_item": "像需求池/待统一修复的问题，通常不作为工作记录",
     "internal_admin": "像分类、结构或视图的内部调整，通常不作为业务进展",
+    "process_step": "像建目录、整理文件夹等过程动作，通常不作为业务进展；确需记录再确认",
     "future_occurred_at": "发生时间晚于当前时间",
     "waiting_as_chase": "等待对方反馈时下一步写成了催办/督促",
     "personal_or_mechanism": "像个人内容、Skill 资产或工作机制，不属于业务工作记录",
@@ -132,6 +138,8 @@ def classify_intent(
         findings.append(_finding("backlog_item"))
     if INTERNAL_ADMIN_PATTERN.search(summary):
         findings.append(_finding("internal_admin"))
+    if PROCESS_STEP_PATTERN.search(summary):
+        findings.append(_finding("process_step"))
     if PERSONAL_PATTERN.search(text):
         findings.append(_finding("personal_or_mechanism"))
     occurred = _parse_time(payload.get("occurred_at"))
@@ -171,13 +179,28 @@ def plan_intent(store: Any, payload: dict[str, Any]) -> dict[str, Any]:
     if intent_type not in VALID_INTENT_TYPES:
         raise WorklogError(f"intent_type必须是：{'、'.join(sorted(VALID_INTENT_TYPES))}")
     project_ref = str(payload.get("project_id") or payload.get("project") or "").strip()
-    project = store.get_project(project_ref)
-    if not project:
-        raise UnknownProjectError(f"项目未登记：{project_ref}。请先确认归属，不要静默新建相似项目。")
+    project = store.get_project(project_ref) if project_ref else None
+    new_project = new_project_spec(payload, intent_type)
+    if not project and new_project:
+        project = store.get_project(new_project["name"])
     summary = str(payload.get("summary") or "").strip()
     if not summary:
         raise WorklogError("工作进展不能为空")
     source = normalize_source(payload.get("source"))
+    if not project and new_project:
+        # The project would be created together with this record.
+        return {
+            "action": "record", "project": new_project["name"], "project_id": "",
+            "project_plan": {"action": "create", **new_project}, "display_in_views": True,
+            "task": {"action": "create",
+                     "title": str(payload.get("task_title") or summary.splitlines()[0]).strip()[:100],
+                     "track_type": "支线" if intent_type == "支线" else str(payload.get("track_type") or "主线")},
+            "node": {"intent_type": intent_type, "source": source, "summary": summary,
+                     "status": str(payload.get("node_status") or payload.get("status") or "进行中"),
+                     "next_action": str(payload.get("next_action") or "")},
+        }
+    if not project:
+        raise UnknownProjectError(f"项目未登记：{project_ref}。请先确认归属；新项目可在记录里带 new_project 一并创建。")
 
     idempotency_key = str(payload.get("idempotency_key") or "").strip()
     if idempotency_key:
@@ -245,6 +268,13 @@ INTENT_SCHEMA: dict[str, Any] = {
         "occurred_at": {"type": "string", "description": "ISO 时间；默认当前时间"},
         "related_path": {"type": "string"},
         "include_in_report": {"type": "boolean"},
+        "new_project": {
+            "type": "object", "required": ["name"],
+            "description": "项目尚不存在时随本条记录一并创建（仅限 新任务/支线/单次事项）；同名项目已存在则直接使用",
+            "properties": {"name": {"type": "string"}, "work_domain": {"type": "string"},
+                           "work_category": {"type": "string"}, "work_type": {"enum": ["项目", "持续工作", "单次事项"]},
+                           "project_mode": {"enum": ["bounded", "ongoing"]}, "aliases": {"type": "array"}},
+        },
         "visibility": {"enum": ["正常", "不进周报", "只留档"],
                        "description": "默认正常；不进周报=仍进项目摘要；只留档=不进摘要、周报和近期进展，记录保留"},
         "muted": {"type": "boolean", "description": "旧写法，等同 visibility=只留档"},

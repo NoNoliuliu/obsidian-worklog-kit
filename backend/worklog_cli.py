@@ -114,6 +114,46 @@ def emit(payload, code: int = 0, *, compact: bool = False) -> int:
     return code
 
 
+BATCH_LIMIT = 20
+
+
+def run_intent_batch(store: WorklogStore, items: list[Any], *, dry_run: bool) -> int:
+    """Several record intents in one call: all pre-checked first, written only if none is blocked."""
+    if not items or len(items) > BATCH_LIMIT or not all(isinstance(item, dict) for item in items):
+        raise WorklogError(f"批量记录须为 1–{BATCH_LIMIT} 个 JSON 对象组成的数组")
+    nodes = store.list_nodes(effective_only=False)
+    projects = store.list_projects()
+    checks = []
+    for index, item in enumerate(items):
+        ref = str(item.get("project_id") or item.get("project") or "").strip()
+        project = store.get_project(ref) if ref else None
+        findings = classify_intent(item, project=project, nodes=nodes, projects=projects)
+        checks.append({"index": index, "findings": findings, "blocking": unacknowledged(findings, item),
+                       "warnings": intent_warnings(project)})
+    blocked = [{"index": c["index"], "findings": c["blocking"]} for c in checks if c["blocking"]]
+    warnings = [{**w, "index": c["index"]} for c in checks for w in c["warnings"]]
+    if dry_run:
+        return emit({"ok": True, "dry_run": True, "needs_confirmation": bool(blocked),
+                     "plans": [{"index": i, "plan": plan_intent(store, item), "findings": checks[i]["findings"]}
+                               for i, item in enumerate(items)],
+                     **({"warnings": warnings} if warnings else {})})
+    if blocked:
+        return emit({"ok": False, "needs_confirmation": True, "blocked": blocked,
+                     **({"warnings": warnings} if warnings else {}),
+                     "error": "预检未通过，整批未写入。向用户说明后，在对应条目中加入 acknowledged_flags 重新提交整批。"},
+                    NEEDS_CONFIRMATION_EXIT)
+    results = []
+    for index, item in enumerate(items):
+        try:
+            with store.timed_stage("command_record_intent"):
+                results.append({"index": index, "result": store.record_intent(item)})
+        except WorklogError as exc:
+            # Earlier items are already written; idempotency_key makes a corrected re-run safe.
+            return emit({"ok": False, "written": results, "failed_index": index, "error": str(exc),
+                         **({"warnings": warnings} if warnings else {})}, 2)
+    return emit({"ok": True, "results": results, **({"warnings": warnings} if warnings else {})})
+
+
 METHOD_ACTIONS = ("read", "list", "propose", "confirm", "revise", "refresh-index")
 
 
@@ -548,8 +588,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("save-review-json", help="验证来源后保存周报整理稿，不导出Excel")
     add = sub.add_parser("add-project", help="新增项目")
     add.add_argument("--name", required=True)
-    add.add_argument("--major-work", required=True)
-    add.add_argument("--key-point", required=True)
+    add.add_argument("--major-work", default="", help="周报主要工作；省略时按领域自动填写")
+    add.add_argument("--key-point", default="", help="周报关键点；省略时按领域自动填写")
     add.add_argument("--status", default="进行中")
     add.add_argument("--overview-path", default="")
     add.add_argument("--work-domain", choices=WORK_DOMAINS, default="", help="显式指定领域，优先于名称推断")
@@ -880,6 +920,9 @@ def main(argv: list[str] | None = None) -> int:
             return emit({"ok": True, "command": args.target, **SCHEMAS[args.target]})
         if args.command == "record-intent-json":
             payload = json.load(sys.stdin)
+            items = payload if isinstance(payload, list) else (payload.get("items") if isinstance(payload.get("items"), list) else None)
+            if items is not None:
+                return run_intent_batch(store, items, dry_run=args.dry_run)
             project_ref = str(payload.get("project_id") or payload.get("project") or "").strip()
             project = store.get_project(project_ref) if project_ref else None
             visibility_warnings = intent_warnings(project)

@@ -24,6 +24,17 @@ from worklog_derived import (
 from worklog_migrations import MigrationsMixin
 
 
+REPORT_GROUPS = {
+    "项目管理": ("项目推进", "项目推进"),
+    "培训工作": ("培训工作", "培训工作"),
+}
+
+
+def default_report_group(work_domain: str) -> tuple[str, str]:
+    """Weekly-report 主要工作/关键点 for a domain; everything else reports under 其他."""
+    return REPORT_GROUPS.get(str(work_domain or "").strip(), ("其他", "其他支持事项"))
+
+
 class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, IntegrityMixin, MigrationsMixin):
     def __init__(
         self, vault_root: str | Path, *, read_only: bool = False,
@@ -389,8 +400,12 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         project_mode: str = "",
         view_tags: Iterable[str] | None = None,
     ) -> dict[str, Any]:
-        if not name.strip() or not major_work.strip() or not key_point.strip():
-            raise WorklogError("新项目必须填写项目名称、主要工作和关键点")
+        if not name.strip():
+            raise WorklogError("新项目必须填写项目名称")
+        if not major_work.strip() or not key_point.strip():
+            default_major, default_key = default_report_group(work_domain)
+            major_work = major_work.strip() or default_major
+            key_point = key_point.strip() or default_key
         if work_type and work_type not in VALID_WORK_TYPES:
             raise WorklogError(f"无效工作类型：{work_type}")
         if project_mode and project_mode not in VALID_PROJECT_MODES:
@@ -1691,12 +1706,21 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         if intent_type not in VALID_INTENT_TYPES:
             raise WorklogError(f"intent_type必须是：{'、'.join(sorted(VALID_INTENT_TYPES))}")
         project_ref = str(payload.get("project_id") or payload.get("project") or "").strip()
-        project = self.get_project(project_ref)
-        if not project:
-            raise UnknownProjectError(f"项目未登记：{project_ref}。请先确认归属，不要静默新建相似项目。")
+        project = self.get_project(project_ref) if project_ref else None
+        new_project = new_project_spec(payload, intent_type)
         summary = str(payload.get("summary") or "").strip()
         if not summary:
             raise WorklogError("工作进展不能为空")
+        if not project and new_project:
+            project = self.get_project(new_project["name"]) or self.create_project(
+                name=new_project["name"], major_work=new_project.get("major_work", ""),
+                key_point=new_project.get("key_point", ""), aliases=new_project.get("aliases"),
+                create_overview=True, work_domain=new_project.get("work_domain", ""),
+                work_category=new_project.get("work_category", ""), work_type=new_project.get("work_type", ""),
+                project_mode=new_project.get("project_mode", ""),
+            )
+        if not project:
+            raise UnknownProjectError(f"项目未登记：{project_ref}。请先确认归属；新项目可在记录里带 new_project 一并创建。")
 
         idempotency_key = str(payload.get("idempotency_key") or "").strip()
         if idempotency_key:

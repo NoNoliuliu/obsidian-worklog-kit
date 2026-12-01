@@ -219,6 +219,25 @@ def _as_bool(value: Any) -> bool:
 from worklog_derived import headline_node, node_recency as _node_recency  # noqa: E402,F401
 
 
+CREATE_INTENTS = {"新任务", "支线", "单次事项"}
+
+
+def new_project_spec(payload: dict[str, Any], intent_type: str) -> dict[str, Any] | None:
+    """Validated ``new_project`` block of a record intent, or None."""
+    raw = payload.get("new_project")
+    if not raw:
+        return None
+    if not isinstance(raw, dict) or not str(raw.get("name") or "").strip():
+        raise WorklogError("new_project 必须是含 name 的对象")
+    if intent_type not in CREATE_INTENTS:
+        raise WorklogError("new_project 只能与 新任务、支线、单次事项 一起使用")
+    keys = ("name", "work_domain", "work_category", "work_type", "project_mode", "major_work", "key_point")
+    spec = {key: str(raw.get(key) or "").strip() for key in keys if str(raw.get(key) or "").strip()}
+    if raw.get("aliases"):
+        spec["aliases"] = [str(item) for item in raw["aliases"]]
+    return spec
+
+
 def _timed_method(method):
     @functools.wraps(method)
     def wrapped(self, *args, **kwargs):

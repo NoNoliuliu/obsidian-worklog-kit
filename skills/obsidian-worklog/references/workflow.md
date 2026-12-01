@@ -10,6 +10,13 @@
 
 新独立事项如无具体项目归属，先建立自己的可见条目（单次事项使用 `work_type=单次事项`、`project_mode=bounded`），不以分类同名或相近为由挂入隐藏总账；已有具体项目则续接该项目。隐藏总账可承接历史续记或用户明确指定的归属，不批量搬移历史。预检计划的 `display_in_views` 表示目标可见性；`hidden_project_target` 警告提示其记录不会出现在默认 `brief`、`projects`、`changes` 查询中。这是非阻断提示，不加入 `acknowledged_flags`，不需要重复确认；新独立事项应在写前选对可见归属。
 
+### 一次写完
+
+- 多条记录传 JSON 数组（最多 20 条），整批先预检、全部通过才写入；中途出错用同一 `idempotency_key` 重提。
+- 项目还不存在时在记录里带 `new_project`（名称、领域、分类），随首条记录一并创建；`add-project` 的周报分组省略时按领域自动填写。
+- 实写本身就会预检，不必每次先 `--dry-run`。摘要含建本地目录、整理文件夹等过程动作时会被 `process_step` 拦下确认。
+- 单场培训、直播归到对应培训分类下单独建项目，不把单场筹备细节挂进资源规划类项目。
+
 ## 3. 经验复用
 
 经验只有两个去处：本项目问题卡（`record-issue-json`，读项目时经 `pitfalls` / `related_pitfalls` 自动带出本项目与同类项目的避坑），以及跨项目正式方法（统一用 `method --action list|propose|confirm|revise|refresh-index`，`method --method-id` 读取）。读项目时 `context` 还会附 `related_methods`：本项目沉淀的方法优先，其次同类项目、再次场景相近，最多 3 条；照做前用 `method --method-id` 读全文。没有收件箱。
