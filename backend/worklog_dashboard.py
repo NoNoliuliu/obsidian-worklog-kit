@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from worklog_base import WorklogError, _atomic_write
-from worklog_inbox import list_inbox, pending_age_days
 
 
 OPEN_TASK_STATUSES = {"待开始", "进行中", "等待中", "阻塞", "待确认"}
@@ -32,7 +31,6 @@ def build_snapshot(store: Any, *, today: date | None = None, recent_days: int = 
 
     week_nodes = [node for node in nodes if week_start.isoformat() <= day(node.get("occurred_at")) <= today.isoformat()]
     active = [item for item in visible.values() if item.get("project_status") in {"进行中", "待确认"}]
-    inbox = list_inbox(store)
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "today": today.isoformat(),
@@ -44,7 +42,6 @@ def build_snapshot(store: Any, *, today: date | None = None, recent_days: int = 
             "waiting_or_blocked_tasks": sum(1 for task in tasks if task.get("status") in {"等待中", "阻塞"}),
             "nodes_this_week": len(week_nodes),
             "pending_review_nodes": sum(1 for node in nodes if node.get("review_state") == "待确认"),
-            "inbox_pending": len(inbox),
         },
         "active_projects": sorted((
             {"name": item["name"], "status": item.get("project_status"), "domain": item.get("work_domain"),
@@ -62,11 +59,6 @@ def build_snapshot(store: Any, *, today: date | None = None, recent_days: int = 
             {"occurred_at": node.get("occurred_at"), "project": node.get("project_name"), "kind": node.get("kind"),
              "status": node.get("status"), "summary": str(node.get("summary") or "")[:200]}
             for node in sorted(week_nodes, key=lambda node: str(node.get("occurred_at") or ""), reverse=True)
-        ],
-        "inbox": [
-            {"inbox_id": item.get("inbox_id"), "title": Path(item["path"]).stem, "captured_at": item.get("captured_at"),
-             "age_days": pending_age_days(item), "project_hint": item.get("project_hint", "")}
-            for item in inbox
         ],
     }
 
@@ -87,7 +79,6 @@ th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);verti
 _LABELS = {
     "visible_projects": "可见项目", "active_projects": "进行中", "open_tasks": "未完成任务",
     "waiting_or_blocked_tasks": "等待/阻塞", "nodes_this_week": "本周进展", "pending_review_nodes": "待确认记录",
-    "inbox_pending": "收件箱待处理",
 }
 
 
@@ -113,14 +104,12 @@ def render_html(snapshot: dict[str, Any]) -> str:
     week = table(["时间", "项目", "类型", "进展"], [
         [e(str(n["occurred_at"] or "")[5:16].replace("T", " ")), e(n["project"]), e(n["kind"]), e(n["summary"])]
         for n in snapshot["this_week"]], "本周还没有进展记录")
-    inbox = table(["收件", "天数", "关联提示"], [
-        [e(i["title"]), e(i["age_days"]), e(i["project_hint"])] for i in snapshot["inbox"]], "收件箱为空")
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>工作全景看板</title><style>{_CSS}</style></head><body><main>
 <h1>工作全景看板</h1><div class="muted">生成于 {e(snapshot["generated_at"].replace("T", " "))} · 本周自 {e(snapshot["week_start"])}</div>
 <div class="tiles">{tiles}</div>
-<h2>进行中项目</h2>{projects}<h2>等待与阻塞</h2>{waiting}<h2>本周进展</h2>{week}<h2>收件箱</h2>{inbox}
+<h2>进行中项目</h2>{projects}<h2>等待与阻塞</h2>{waiting}<h2>本周进展</h2>{week}
 </main></body></html>
 """
 

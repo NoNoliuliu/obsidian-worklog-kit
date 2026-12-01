@@ -18,6 +18,9 @@ from worklog_knowledge import KnowledgeMixin
 from worklog_search import SearchMixin
 from worklog_views import ViewsMixin
 from worklog_integrity import IntegrityMixin
+from worklog_derived import (
+    WRITABLE_VISIBILITY, desired_project_status, latest_node, node_visibility, visibility_flags,
+)
 from worklog_migrations import MigrationsMixin
 
 
@@ -840,15 +843,10 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         """
         self._warning_project_ids.add(project_id)
         project = self.get_project(project_id)
-        if not project or project.get("project_mode") != "bounded" or project.get("project_status") == "暂停":
+        if not project:
             return
-        required = [item for item in self.list_tasks(project_id) if item.get("required")]
-        if not required:
-            return
-        desired = "已完成" if all(item.get("status") == "已完成" for item in required) else "进行中"
-        if project.get("project_status") == "已完成" and desired != "已完成" and not allow_reopen:
-            return
-        if project.get("project_status") != desired:
+        desired = desired_project_status(project, self.list_tasks(project_id), allow_reopen=allow_reopen)
+        if desired:
             self.update_project(project_id, {"project_status": desired}, sync_overview=False)
 
     def discover_overviews(self) -> list[dict[str, Any]]:
@@ -1013,9 +1011,16 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         muted: bool = False,
         mute_reason: str = "",
         preserve_status: bool = False,
+        visibility: str = "",
     ) -> dict[str, Any]:
         if not summary.strip():
             raise WorklogError("工作进展不能为空")
+        if visibility and visibility not in WRITABLE_VISIBILITY:
+            raise WorklogError(f"visibility 只能是：{'、'.join(WRITABLE_VISIBILITY)}；误归档请用 undo")
+        level = visibility or node_visibility({
+            "excluded": excluded, "muted": muted, "include_in_report": include_in_report,
+        })
+        vis_flags = visibility_flags(level)
         project_meta = self.get_project(project)
         if not project_meta:
             raise UnknownProjectError(f"项目未登记：{project}。请先确认主要工作和关键点。")
@@ -1123,7 +1128,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
                 "kind": kind,
                 "status": status,
                 "source": source,
-                "include_in_report": bool(include_in_report),
+                "visibility": level,
+                "include_in_report": vis_flags["include_in_report"],
                 "supersedes": supersedes,
                 "revision": revision,
                 "source_ref": source_ref,
@@ -1141,10 +1147,10 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
                 "intent_type": intent_type,
                 "review_flags": flags,
                 "review_state": review_state,
-                "excluded": bool(excluded),
+                "excluded": vis_flags["excluded"],
                 "exclusion_reason": exclusion_reason,
-                "muted": bool(muted),
-                "mute_reason": str(mute_reason or "").strip() if muted else "",
+                "muted": vis_flags["muted"],
+                "mute_reason": str(mute_reason or "").strip() if vis_flags["muted"] else "",
                 "created_at": created_at,
                 "summary": summary.strip(),
                 "next_action": next_action.strip(),
@@ -1159,10 +1165,7 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
                 # A backdated addition/revision must not displace newer work.
                 effective = [item for item in self.list_nodes(project_id=project_meta["project_id"])
                              if item.get("task_id") == task_id]
-                latest_task_node = max(effective, key=lambda item: (
-                    item.get("occurred_at", ""), item.get("created_at", ""),
-                    int(item.get("revision") or 0), item.get("node_id", ""),
-                ))
+                latest_task_node = latest_node(effective)
                 task_changes: dict[str, Any] = {"latest_node_id": latest_task_node["node_id"]}
                 if task_status:
                     task_changes["status"] = task_status
@@ -1201,6 +1204,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         meta["excluded"] = _as_bool(meta.get("excluded", False))
         meta["muted"] = _as_bool(meta.get("muted", False))
         meta["mute_reason"] = str(meta.get("mute_reason") or "")
+        meta["visibility"] = node_visibility(meta)
+        meta.update(visibility_flags(meta["visibility"]))
         meta["predecessor_ids"] = meta.get("predecessor_ids") or []
         meta["review_flags"] = meta.get("review_flags") or []
         meta["lane_id"] = meta.get("lane_id") or "main"
@@ -1537,9 +1542,22 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             "exclusion_reason": old.get("exclusion_reason", ""),
             "muted": _as_bool(changes.get("muted", old.get("muted", False))),
             "mute_reason": changes.get("mute_reason", old.get("mute_reason", "")),
+            "visibility": self._revised_visibility(old, changes),
             "source_ref": changes.get("source_ref", ""),
         }
         return self.record_node(**payload, check_source_ref=False, preserve_status=True)
+
+    @staticmethod
+    def _revised_visibility(old: dict[str, Any], changes: dict[str, Any]) -> str:
+        """An explicit level wins; legacy muted/include_in_report edits re-derive it; otherwise keep the old level."""
+        if changes.get("visibility"):
+            return str(changes["visibility"])
+        if "muted" in changes or "include_in_report" in changes:
+            muted = _as_bool(changes.get("muted", old.get("muted", False)))
+            unmuted = "muted" in changes and not muted
+            include = _as_bool(changes.get("include_in_report", True if unmuted else old.get("include_in_report", True)))
+            return node_visibility({"muted": muted, "include_in_report": include})
+        return str(old.get("visibility") or "")
 
     def exclude_node(self, node_id: str, expected_hash: str, reason: str) -> dict[str, Any]:
         """Exclude one mistaken record and its revision chain without deleting audit history."""
@@ -1609,8 +1627,10 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             excluded_at = _now().isoformat()
             for item in chain:
                 self._rewrite_node_meta(item, {
+                    "visibility": "已排除",
                     "excluded": True,
                     "include_in_report": False,
+                    "muted": False,
                     "exclusion_reason": reason.strip(),
                     "excluded_at": excluded_at,
                 })
@@ -1621,14 +1641,7 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
                 item for item in self.list_nodes()
                 if task_id and item.get("task_id") == task_id
             ]
-            latest = max(
-                effective_task_nodes,
-                key=lambda item: (
-                    str(item.get("occurred_at") or ""), str(item.get("created_at") or ""),
-                    int(item.get("revision") or 0), str(item.get("node_id") or ""),
-                ),
-                default=None,
-            )
+            latest = latest_node(effective_task_nodes)
             new_latest = str((latest or {}).get("node_id") or "")
             if task and previous_latest != new_latest:
                 self.update_task(task_id, {"latest_node_id": new_latest}, sync_project=False)
@@ -1762,6 +1775,7 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             intent_type=intent_type,
             muted=_as_bool(payload.get("muted", False)),
             mute_reason=str(payload.get("mute_reason") or ""),
+            visibility=str(payload.get("visibility") or ""),
         )
         return {
             "intent_type": intent_type,

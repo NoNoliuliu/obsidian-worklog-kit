@@ -217,7 +217,8 @@ def plan_intent(store: Any, payload: dict[str, Any]) -> dict[str, Any]:
             "task_status": str(payload.get("task_status") or ""),
             "occurred_at": str(payload.get("occurred_at") or ""),
             "include_in_report": payload.get("include_in_report", True),
-            "muted": bool(payload.get("muted", False)),
+            "visibility": str(payload.get("visibility") or ("只留档" if payload.get("muted") else (
+                "不进周报" if payload.get("include_in_report") is False else "正常"))),
             "summary": summary, "next_action": str(payload.get("next_action") or ""),
         },
     }
@@ -244,7 +245,9 @@ INTENT_SCHEMA: dict[str, Any] = {
         "occurred_at": {"type": "string", "description": "ISO 时间；默认当前时间"},
         "related_path": {"type": "string"},
         "include_in_report": {"type": "boolean"},
-        "muted": {"type": "boolean", "description": "只留档：不进项目摘要、周报和近期进展，保留记录"},
+        "visibility": {"enum": ["正常", "不进周报", "只留档"],
+                       "description": "默认正常；不进周报=仍进项目摘要；只留档=不进摘要、周报和近期进展，记录保留"},
+        "muted": {"type": "boolean", "description": "旧写法，等同 visibility=只留档"},
         "mute_reason": {"type": "string"},
         "idempotency_key": {"type": "string", "description": "重试时保持不变，避免重复写入"},
         "lane_name": {"type": "string"},
@@ -278,15 +281,6 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "example": {"node_id": "node-20261012104820-xxxxxxxx", "expected_hash": "<64位hash>",
                     "changes": {"summary": "更正后的摘要"}},
-    },
-    "exclude-node-json": {
-        "schema": {
-            "type": "object", "required": ["node_id", "expected_hash", "reason"],
-            "properties": {"node_id": {"type": "string"}, "expected_hash": {"type": "string"},
-                           "reason": {"type": "string", "minLength": 1}},
-        },
-        "example": {"node_id": "node-20261012104820-xxxxxxxx", "expected_hash": "<64位hash>",
-                    "reason": "个人探索误挂业务项目"},
     },
     "record-issue-json": {
         "schema": {

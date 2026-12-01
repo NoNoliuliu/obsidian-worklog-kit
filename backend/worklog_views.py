@@ -7,6 +7,7 @@ from worklog_base import (  # noqa: F401
     _node_recency, _safe_filename, _safe_yaml, _separate_domain_block, _timed_method, _write_if_changed, date,
     hashlib, headline_node, json, re, shutil, time
 )
+from worklog_derived import open_task_count, project_summary_fields
 
 
 class ViewsMixin:
@@ -262,19 +263,12 @@ views:
         projects = [self.get_project(project_id)] if project_id else self.list_projects()
         for project in (item for item in projects if item):
             graph = self.project_graph(project["project_id"])
-            # Headline follows the main track (see headline_node); activity time counts every node.
-            latest = headline_node(graph["nodes"], project)
-            newest = max(graph["nodes"], key=_node_recency, default=None)
             project_path = Path(project["path"])
             meta, body = _parse_frontmatter(project_path)
             project_tasks = self.list_tasks(project["project_id"])
             derived = {
-                "latest_summary": latest.get("summary", "") if latest else "",
-                "next_action": latest.get("next_action", "") if latest else "",
-                "last_activity_at": newest.get("occurred_at", "") if newest else "",
+                **project_summary_fields(project, graph["nodes"], project_tasks),
                 "review_count": graph["review_count"],
-                "open_task_count": sum(item.get("status") != "已完成" for item in project_tasks),
-                "task_count": len(project_tasks),
                 "canvas_path": self._canvas_path(project["name"]).relative_to(self.vault_root).as_posix(),
             }
             if any(meta.get(key) != value for key, value in derived.items()):
@@ -777,7 +771,7 @@ views:
                 )},
                 "latest": latest,
                 "tasks": tasks_by_project.get(project["project_id"], []),
-                "open_task_count": sum(item.get("status") != "已完成" for item in tasks_by_project.get(project["project_id"], [])),
+                "open_task_count": open_task_count(tasks_by_project.get(project["project_id"], [])),
                 "node_count": len(project_nodes),
                 "range_node_count": len(visible_nodes),
                 "range_start": min(graph_dates) if graph_dates else "",

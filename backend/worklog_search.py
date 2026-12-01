@@ -4,7 +4,6 @@ from __future__ import annotations
 from worklog_base import (  # noqa: F401
     Any, Iterable, Iterator, Path, WorklogError, _search_normalize, os, re
 )
-from worklog_inbox import PENDING, list_inbox
 
 
 class SearchMixin:
@@ -71,9 +70,6 @@ class SearchMixin:
             add("candidate", Path(card["path"]).stem, card["body"],
                 candidate_id=card.get("candidate_id"), project_id=card.get("project_id"),
                 status=card.get("status"), path=Path(card["path"]).relative_to(self.vault_root).as_posix())
-        for item in list_inbox(self, status=PENDING):
-            add("inbox", Path(item["path"]).stem, " ".join([item.get("text", ""), item.get("project_hint", ""), *item.get("tags", [])]),
-                inbox_id=item.get("inbox_id"), path=item["path"], captured_at=item.get("captured_at"))
         for relative, text in (self._iter_search_pages(exclude_prefixes, only_prefixes) if include_pages else ()):
             add("page", Path(relative).stem, text, path=relative)
         return sorted(results, key=lambda item: (item["score"], item["kind"] == "project"), reverse=True)[: max(1, min(limit, 100))]

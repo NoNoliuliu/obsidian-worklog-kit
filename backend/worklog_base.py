@@ -215,30 +215,8 @@ def _as_bool(value: Any) -> bool:
     return str(value).lower() not in {"false", "0", "no", "否", "none", ""}
 
 
-def _node_recency(item: dict[str, Any]) -> tuple[str, str, int, str]:
-    return (
-        str(item.get("occurred_at") or ""), str(item.get("created_at") or ""),
-        int(item.get("revision") or 0), str(item.get("node_id") or ""),
-    )
-
-
-SUMMARY_SCOPE_ALL = {"全部", "all"}
-
-
-def headline_node(nodes: Iterable[dict[str, Any]], project: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """Node that drives a project's latest_summary/next_action.
-
-    Muted (留档) nodes never headline.  By default only main-track (主线) nodes do,
-    so branch work does not displace the project headline; a project without any
-    main-track node falls back to all remaining nodes.  ``summary_scope: 全部`` on
-    the project restores the newest-of-everything behaviour.
-    """
-    candidates = [item for item in nodes if not _as_bool(item.get("muted", False))]
-    scope = str((project or {}).get("summary_scope") or "主线").strip()
-    if scope not in SUMMARY_SCOPE_ALL:
-        main = [item for item in candidates if (item.get("track_type") or "主线") == "主线"]
-        candidates = main or candidates
-    return max(candidates, key=_node_recency, default=None)
+# Derived-value rules live in worklog_derived; re-exported for existing importers.
+from worklog_derived import headline_node, node_recency as _node_recency  # noqa: E402,F401
 
 
 def _timed_method(method):

@@ -2,7 +2,7 @@
 
 ## 1. 查询项目背景
 
-先运行 `brief` 获取近期项目、其他进行中项目、等待/阻塞任务和收件箱数量；需要完整清单时用 `projects --compact --sort-by last_activity`。再按项目名运行 `context --project "项目名"`（默认精简并有字符上限，自动附带本项目避坑摘要 `pitfalls` 及超额计数 `pitfalls_more`，以及同 `work_category` 或名称/别名同系列项目的 `related_pitfalls`（最多 3 条，带来源 `project`，超预算时最先删去）；`--full` 返回总览正文、完整问题和方法列表，并附带同口径 `pitfalls`、`related_pitfalls`；`brief` 为有问题卡的项目附最多 2 条 `pitfalls`；`add-project` 返回新项目的 `related_pitfalls`），按需补查 `tasks`、`search`、`graph`。重名时先区分；状态、当前进展和下一步以最新正式字段为准，缺失事实标记待确认。项目的 `latest_summary` / `next_action` 取主线（`track_type: 主线`）上发生时间最新的有效节点（无主线节点时取全部；`muted` 只留档节点不参与；`update-project --summary-scope 全部` 恢复旧口径），支线进展不顶掉摘要、改在 `recent_task_updates` 中显示，多任务并行时不代表当天全部变动：同一项目在时间窗内有多个任务更新时，`brief` 和 `projects --compact` 会附带 `recent_task_updates`（最多 3 条，`more_task_updates` 为其余数量），需逐条说明；问“最近有什么变动”时用只读的 `changes --since 7` 按任务列出变动。
+先运行 `brief` 获取近期项目、其他进行中项目、等待/阻塞任务；需要完整清单时用 `projects --compact --sort-by last_activity`。再按项目名运行 `context --project "项目名"`（默认精简并有字符上限，自动附带本项目避坑摘要 `pitfalls` 及超额计数 `pitfalls_more`，以及同 `work_category` 或名称/别名同系列项目的 `related_pitfalls`（最多 3 条，带来源 `project`，超预算时最先删去）；`--full` 返回总览正文、完整问题和方法列表，并附带同口径 `pitfalls`、`related_pitfalls`；`brief` 为有问题卡的项目附最多 2 条 `pitfalls`；`add-project` 返回新项目的 `related_pitfalls`），按需补查 `tasks`、`search`、`graph`。重名时先区分；状态、当前进展和下一步以最新正式字段为准，缺失事实标记待确认。项目的 `latest_summary` / `next_action` 取主线（`track_type: 主线`）上发生时间最新的有效节点（无主线节点时取全部；`visibility: 只留档` 只留档节点不参与；`update-project --summary-scope 全部` 恢复旧口径），支线进展不顶掉摘要、改在 `recent_task_updates` 中显示，多任务并行时不代表当天全部变动：同一项目在时间窗内有多个任务更新时，`brief` 和 `projects --compact` 会附带 `recent_task_updates`（最多 3 条，`more_task_updates` 为其余数量），需逐条说明；问“最近有什么变动”时用只读的 `changes --since 7` 按任务列出变动。
 
 ## 2. 归档与修订
 
@@ -10,11 +10,9 @@
 
 新独立事项如无具体项目归属，先建立自己的可见条目（单次事项使用 `work_type=单次事项`、`project_mode=bounded`），不以分类同名或相近为由挂入隐藏总账；已有具体项目则续接该项目。隐藏总账可承接历史续记或用户明确指定的归属，不批量搬移历史。预检计划的 `display_in_views` 表示目标可见性；`hidden_project_target` 警告提示其记录不会出现在默认 `brief`、`projects`、`changes` 查询中。这是非阻断提示，不加入 `acknowledged_flags`，不需要重复确认；新独立事项应在写前选对可见归属。
 
-## 收件箱与个人笔记
-
-尚未确认或归属不清的内容用 `capture --text "…" [--tag …]` 写入 `00-收件箱/`，不进入项目、全景和周报；`inbox [--tag …]` 列出待处理条目。用户确认后 `triage --inbox-id … --to node|candidate|personal|adopted|discard`：node 从标准输入提供 record-intent JSON（同样预检），candidate 提供 propose-method JSON，adopted（已合入 Skill/规则）与 discard 须 `--reason`。`capture --personal` 直接写入 `个人/随手记/`，只在 `search --scope personal` 中出现。
-
 ## 3. 经验复用
+
+经验只有两个去处：本项目问题卡（`record-issue-json`，读项目时经 `pitfalls` / `related_pitfalls` 自动带出本项目与同类项目的避坑），以及跨项目正式方法（统一用 `method --action list|propose|confirm|revise|refresh-index`，`method --method-id` 读取）。没有收件箱。
 
 读取最新背景 → 按任务或症状检索历史问题与方法 → 阅读适用条件和证据 → 在本次方案中采用可用检查点 → 验证结果 → 记录新增例外或改进。命中历史经验只是线索，不证明本次根因。正式方法候选在用户批准具体版本后确认。阶段收尾可先运行只读 `retro --project "项目名" [--lane …] [--since …] [--limit 30]`，获得时间线、反馈/阻塞信号、问题卡和 propose-method-json 格式草稿。
 

@@ -11,7 +11,6 @@ from typing import Any
 from settings import load_settings
 from worklog_core import WorklogError, WorklogStore
 from worklog_guard import SCHEMAS, classify_intent, intent_warnings, plan_intent, unacknowledged
-from worklog_inbox import PENDING, TRIAGE_STATUS, capture, inbox_counts, list_inbox, triage
 from worklog_knowledge import select_pitfalls
 
 BRIEF_PITFALL_LIMIT = 2
@@ -46,9 +45,9 @@ CONTEXT_NODE_FIELDS = (
 )
 
 READ_ONLY_COMMANDS = {
-    "projects", "brief", "changes", "context", "tasks", "search", "list-candidates", "method", "graph", "preview", "audit-integrity",
+    "projects", "brief", "changes", "context", "tasks", "search", "graph", "preview", "audit-integrity",
     "audit-project-materials", "audit-structure", "node", "move-project", "rename-project", "recover-project-maintenance",
-    "schema", "inbox", "dashboard", "retro",
+    "schema", "dashboard", "retro",
 }
 NEEDS_CONFIRMATION_EXIT = 3
 UNDO_WINDOW = timedelta(hours=24)
@@ -59,10 +58,32 @@ FULL_CONTEXT_MAX_CHARS = 18000
 OPEN_TASK_STATUSES = {"待开始", "进行中", "等待中", "阻塞", "待确认"}
 # 会批量改状态的旧命令直接停用，在初始化存储前拒绝。
 RETIRED_COMMANDS = {
-    "complete-project": "已停用：会批量关闭全部未完成任务。结项请用 close-project（有遗留任务时显式加 --allow-open）。",
-    "close-superseded-tasks": "已停用：请逐个 task-update 并说明依据。",
-    "close-superseded-nodes": "已停用：节点更正请用 revise-node-json，误归档请用 exclude-node-json。",
+    "complete-project": "已删除：会批量关闭全部未完成任务。结项请用 close-project（有遗留任务时显式加 --allow-open）。",
+    "close-superseded-tasks": "已删除：请逐个 task-update 并说明依据。",
+    "close-superseded-nodes": "已删除：节点更正请用 revise-node-json，误归档请用 undo。",
+    "record": "已删除：请改用 record-intent-json（schema --command record-intent-json 查字段）。",
+    "record-json": "已删除：请改用 record-intent-json（schema --command record-intent-json 查字段）。",
+    "add-task": "已删除：新任务请用 record-intent-json 的 intent_type=新任务。",
+    "exclude-node-json": "已删除：误归档请用 undo --node-id … --reason …（自动取当前哈希）。",
+    "list-candidates": "已删除：请改用 method --action list [--project 项目]。",
+    "propose-method-json": "已删除：请改用 method --action propose（标准输入 JSON）。",
+    "confirm-method": "已删除：请改用 method --action confirm --candidate-id … --expected-hash …。",
+    "revise-method-json": "已删除：请改用 method --action revise（标准输入 JSON）。",
+    "refresh-method-index": "已删除：请改用 method --action refresh-index。",
+    "normalize-existing-projects": "已删除：一次性历史迁移命令，已不再需要。",
+    "humanize-storage": "已删除：一次性历史迁移命令，已不再需要。",
+    "setup-panorama": "已删除：视图刷新请用 repair-integrity --views-only。",
+    "import-history": "已删除：一次性历史周报导入命令，已不再需要。",
+    "capture": "已删除：收件箱已取消。已确认的业务事实直接 record-intent-json；项目踩坑直接 record-issue-json。",
+    "inbox": "已删除：收件箱已取消。",
+    "triage": "已删除：收件箱已取消。",
 }
+
+# `-h` lists only these; maintenance and experience commands stay callable and are documented in the skill references.
+DAILY_COMMANDS = (
+    "brief", "context", "changes", "projects", "tasks", "search", "record-intent-json", "revise-node-json",
+    "undo", "task-update", "update-project", "add-project", "preview", "export",
+)
 
 _TIMING_CONTEXT: dict[str, Any] | None = None
 _COMMAND_STORE: WorklogStore | None = None
@@ -93,9 +114,37 @@ def emit(payload, code: int = 0, *, compact: bool = False) -> int:
     return code
 
 
+METHOD_ACTIONS = ("read", "list", "propose", "confirm", "revise", "refresh-index")
+
+
+def run_method_action(store: WorklogStore, args: argparse.Namespace) -> dict[str, Any]:
+    """One entry for the method library (formerly six separate commands)."""
+    action = args.action
+    if action == "read":
+        if not args.method_id:
+            raise WorklogError("method --action read 需要 --method-id")
+        matches = [m for m in store.list_methods(status="") if m.get("method_id") == args.method_id]
+        if len(matches) != 1:
+            raise WorklogError("正式方法不存在或ID不唯一")
+        return {"method": matches[0]}
+    if action == "list":
+        return {"candidates": store.list_candidates(args.project)}
+    if action == "propose":
+        return {"candidate": store.propose_method(json.load(sys.stdin))}
+    if action == "confirm":
+        if not args.candidate_id:
+            raise WorklogError("method --action confirm 需要 --candidate-id")
+        return {"method": store.confirm_method(args.candidate_id, args.expected_hash)}
+    if action == "revise":
+        return {"method": store.revise_method(json.load(sys.stdin))}
+    return {"index": store.refresh_method_index()}
+
+
 def command_is_read_only(args: argparse.Namespace) -> bool:
     if args.command in {"record-intent-json", "undo"}:
         return bool(args.dry_run)
+    if args.command == "method":
+        return args.action in {"read", "list"}
     return args.command in READ_ONLY_COMMANDS and not (
         args.command == "audit-project-materials" and args.write_report
     ) and not (
@@ -377,7 +426,7 @@ def fit_compact_context(context: dict[str, Any], max_chars: int) -> dict[str, An
 
 def build_brief(
     projects: list[dict[str, Any]], tasks: list[dict[str, Any]], *, since_days: int = 7,
-    today: date | None = None, summary_chars: int = 80, review_count: int = 0, inbox_pending: int = 0,
+    today: date | None = None, summary_chars: int = 80, review_count: int = 0,
     nodes: list[dict[str, Any]] | None = None, issues: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Smallest useful overview: recently active visible projects plus waiting or blocked tasks."""
@@ -435,7 +484,6 @@ def build_brief(
             "recent_projects": recent_meta["matched"],
             "open_tasks": sum(1 for task in tasks if task.get("status") in OPEN_TASK_STATUSES and task.get("project_id") in visible_names),
             "pending_review_nodes": review_count,
-            "inbox_pending": inbox_pending,
         },
     }
 
@@ -516,27 +564,6 @@ def build_parser() -> argparse.ArgumentParser:
     audit_materials.add_argument("--project", required=True)
     audit_materials.add_argument("--source-root", required=True)
     audit_materials.add_argument("--write-report", action="store_true", help="将核查结果写入项目产出页")
-    record = sub.add_parser("record")
-    record.add_argument("--project", required=True)
-    record.add_argument("--summary", required=True)
-    record.add_argument("--status", default="进行中")
-    record.add_argument("--next-action", default="")
-    record.add_argument("--kind", default="进展")
-    record.add_argument("--source", default="手工记录")
-    record.add_argument("--occurred-at")
-    record.add_argument("--related-path", default="")
-    record.add_argument("--exclude-from-report", action="store_true")
-    record.add_argument("--track-type", default="主线")
-    record.add_argument("--lane-name", default="")
-    record.add_argument("--relation-type", default="顺序")
-    record.add_argument("--predecessor", action="append", default=[])
-    record.add_argument("--parent-node-id", default="")
-    record.add_argument("--keep-open", action="store_true")
-    record.add_argument("--task-id", default="")
-    record.add_argument("--task-status", default="")
-    record.add_argument("--intent-type", default="")
-    record.add_argument("--mute-reason", default="", help="只留档：不进项目摘要、周报和近期进展，但保留记录")
-    sub.add_parser("record-json")
     record_intent = sub.add_parser("record-intent-json", help="从标准输入读取AI判断后的记录意图；写前预检，命中需确认时不写入")
     record_intent.add_argument("--dry-run", action="store_true", help="只做预检并给出将写入的项目、任务和节点，不写文件")
     undo = sub.add_parser("undo", help="排除误归档节点（自动取哈希，保留审计历史）")
@@ -546,19 +573,6 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument("--source", default="", help="与 --last 合用：只看指定来源工具写入的节点")
     undo.add_argument("--reason", required=True)
     undo.add_argument("--dry-run", action="store_true", help="只显示将排除的节点，不写入")
-    capture_cmd = sub.add_parser("capture", help="随手记入收件箱（不进项目、全景和周报）；--personal 直接写个人笔记")
-    capture_cmd.add_argument("--text", default="", help="内容；省略时从标准输入读取")
-    capture_cmd.add_argument("--source", default="")
-    capture_cmd.add_argument("--project-hint", default="", help="可能相关的项目，仅供分流参考")
-    capture_cmd.add_argument("--tag", action="append", default=[])
-    capture_cmd.add_argument("--personal", action="store_true", help="写入 个人/随手记，只在 search --scope personal 中出现")
-    inbox_cmd = sub.add_parser("inbox", help="列出收件箱条目")
-    inbox_cmd.add_argument("--status", default=PENDING, help=f"默认 {PENDING}；all 表示全部")
-    inbox_cmd.add_argument("--tag", default="", help="按标签筛选，如 规则候选")
-    triage_cmd = sub.add_parser("triage", help="分流收件箱条目：node/candidate 需从标准输入提供对应 JSON；adopted/discard 须写 --reason")
-    triage_cmd.add_argument("--inbox-id", required=True)
-    triage_cmd.add_argument("--to", choices=sorted(TRIAGE_STATUS), required=True)
-    triage_cmd.add_argument("--reason", default="")
     dashboard_cmd = sub.add_parser("dashboard", help="导出看板 JSON 和静态 HTML（写到 Vault 之外）")
     dashboard_cmd.add_argument("--output-dir", default="")
     retro_cmd = sub.add_parser("retro", help="只读汇总一条工作线的证据，生成方法候选草稿")
@@ -571,26 +585,20 @@ def build_parser() -> argparse.ArgumentParser:
     schema = sub.add_parser("schema", help="输出 *-json 命令的输入 JSON Schema 和最小样例")
     schema.add_argument("--command", dest="target", choices=sorted(SCHEMAS), required=True)
     sub.add_parser("revise-node-json", help="从标准输入修订已有节点并保留历史关系")
-    sub.add_parser("exclude-node-json", help="从标准输入排除误归档节点及其完整修订链")
     sub.add_parser("record-issue-json", help="从标准输入读取问题与决策记录")
     sub.add_parser("resolve-issue-json", help="从标准输入更新问题卡的决策、结果或状态")
-    sub.add_parser("revise-method-json", help="按哈希受控修订正式方法并保留快照")
-    sub.add_parser("refresh-method-index", help="刷新正式方法卡索引受控区")
-    candidates = sub.add_parser("list-candidates", help="跨领域列出方法候选")
-    candidates.add_argument("--project", default="")
-    method = sub.add_parser("method", help="读取正式方法及修订用哈希")
-    method.add_argument("--method-id", required=True)
-    sub.add_parser("propose-method-json", help="从标准输入写入方法论候选")
+    method = sub.add_parser("method", help="方法论：读取、列候选、提交候选、确认、修订、刷新索引")
+    method.add_argument("--action", choices=METHOD_ACTIONS, default="read",
+                        help="read 读取正式方法（默认）；list 列候选；propose/revise 从标准输入读 JSON；confirm 确认候选；refresh-index 刷新索引")
+    method.add_argument("--method-id", default="")
+    method.add_argument("--project", default="")
+    method.add_argument("--candidate-id", default="")
+    method.add_argument("--expected-hash", default="")
     sub.add_parser("record-workflow-json", help="从标准输入写入非业务工作机制资产")
-    confirm_method = sub.add_parser("confirm-method", help="确认方法论候选并进入正式方法论库")
-    confirm_method.add_argument("--candidate-id", required=True)
-    confirm_method.add_argument("--expected-hash", default="")
     close_project = sub.add_parser("close-project", help="生成项目复盘并结项")
     close_project.add_argument("--project", required=True)
     close_project.add_argument("--summary", default="")
     close_project.add_argument("--allow-open", action="store_true")
-    sub.add_parser("normalize-existing-projects")
-    sub.add_parser("humanize-storage")
     update_project = sub.add_parser("update-project", help="更新项目状态、分类或别名")
     update_project.add_argument("--project", required=True)
     update_project.add_argument("--name")
@@ -632,21 +640,6 @@ def build_parser() -> argparse.ArgumentParser:
     move_task = sub.add_parser("move-task", help="将误分类任务及其工作节点迁移到正确项目")
     move_task.add_argument("--task-id", required=True)
     move_task.add_argument("--target-project", required=True)
-    complete_project = sub.add_parser("complete-project")
-    complete_project.add_argument("--project", required=True)
-    complete_project.add_argument("--confirm-all-open-tasks", action="store_true", help="仅在用户明确确认全部遗留任务完成后使用")
-    close_superseded = sub.add_parser("close-superseded-tasks")
-    close_superseded.add_argument("--dry-run", action="store_true", help="仅列出将调整的任务，不写入")
-    close_superseded_nodes = sub.add_parser("close-superseded-nodes")
-    close_superseded_nodes.add_argument("--dry-run", action="store_true", help="仅列出将调整的节点，不写入")
-    close_superseded_nodes.add_argument("--project", default="")
-    close_superseded_nodes.add_argument("--track-type", choices=("主线", "支线", "子任务"), default="")
-    add_task = sub.add_parser("add-task")
-    add_task.add_argument("--project", required=True)
-    add_task.add_argument("--title", required=True)
-    add_task.add_argument("--status", default="待开始")
-    add_task.add_argument("--description", default="")
-    add_task.add_argument("--optional", action="store_true")
     update_task = sub.add_parser("task-update", help="更新任务状态或名称")
     update_task.add_argument("--task-id", required=True)
     update_task.add_argument("--status")
@@ -655,7 +648,6 @@ def build_parser() -> argparse.ArgumentParser:
     update_task.add_argument("--description")
     update_task.add_argument("--track-type", choices=("主线", "支线", "子任务"))
     update_task.add_argument("--lane-name")
-    sub.add_parser("setup-panorama")
     preview = sub.add_parser("preview", help="生成周报预览JSON")
     preview.add_argument("--start")
     preview.add_argument("--end")
@@ -666,7 +658,10 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--end")
     export.add_argument("--output-dir", default="")
     export.add_argument("--review-file", default="", help="带来源关联及预览指纹的内容整理JSON")
-    sub.add_parser("import-history")
+    # Help shows the daily commands only; the rest stay callable (see the skill's reference docs).
+    sub._choices_actions = [action for action in sub._choices_actions if action.dest in DAILY_COMMANDS]
+    sub.metavar = "{" + ",".join(DAILY_COMMANDS) + "}"
+    parser.epilog = "以上为日常命令；维护、经验类命令见 Skill 的 references/maintenance.md、experience.md。"
     for command_parser in sub.choices.values():
         command_parser.add_argument(
             "--timing", action="store_true",
@@ -679,6 +674,12 @@ def main(argv: list[str] | None = None) -> int:
     global _TIMING_CONTEXT, _COMMAND_STORE
     command_started = time.perf_counter()
     settings = load_settings()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    first = next((item for item in raw_argv if not item.startswith("-")), "")
+    if first in RETIRED_COMMANDS:
+        # Reject before parsing, store initialization or schema migration can write files.
+        print(json.dumps({"ok": False, "error": RETIRED_COMMANDS[first]}, ensure_ascii=False))
+        return 2
     args = build_parser().parse_args(argv)
     if args.command in RETIRED_COMMANDS:
         # Reject before store initialization or schema migration can write files.
@@ -751,7 +752,7 @@ def main(argv: list[str] | None = None) -> int:
             brief_result = build_brief(
                 store.list_projects(), store.list_tasks(), since_days=args.since_days,
                 summary_chars=args.summary_chars, review_count=review_count,
-                inbox_pending=inbox_counts(store).get(PENDING, 0), nodes=all_nodes, issues=store.list_issues(),
+                nodes=all_nodes, issues=store.list_issues(),
             )
             return emit({"ok": True, "brief": brief_result}, compact=not args.pretty)
         if args.command == "context":
@@ -854,43 +855,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "audit-project-materials":
             audit = store.audit_material_index(args.project, args.source_root, write_report=args.write_report)
             return emit({"ok": audit["ok"], "audit": audit}, 0 if audit["ok"] else 2)
-        if args.command == "record-json":
-            payload = json.load(sys.stdin)
-            node = store.record_node(
-                project=payload.get("project_id") or payload.get("project", ""), summary=payload.get("summary", ""),
-                status=payload.get("status", "进行中"), next_action=payload.get("next_action", ""), kind=payload.get("kind", "进展"),
-                source=payload.get("source", "手工记录"), occurred_at=payload.get("occurred_at"), related_path=payload.get("related_path", ""),
-                include_in_report=payload.get("include_in_report", True),
-                idempotency_key=payload.get("idempotency_key", ""),
-                lane_id=payload.get("lane_id", ""), lane_name=payload.get("lane_name", ""), track_type=payload.get("track_type", "主线"),
-                relation_type=payload.get("relation_type", "顺序"), predecessor_ids=payload.get("predecessor_ids") or [],
-                parent_node_id=payload.get("parent_node_id", ""), start_time=payload.get("start_time"), end_time=payload.get("end_time"),
-                keep_open=payload.get("keep_open", False),
-                task_id=payload.get("task_id", ""), task_status=payload.get("task_status", ""), intent_type=payload.get("intent_type", ""),
-                muted=bool(payload.get("muted", False)), mute_reason=payload.get("mute_reason", ""),
-            )
-            return emit({"ok": True, "node": node})
-        if args.command == "capture":
-            text = args.text or sys.stdin.read()
-            item = capture(store, text, source=args.source, project_hint=args.project_hint,
-                           tags=args.tag, personal=args.personal)
-            return emit({"ok": True, "item": item})
-        if args.command == "inbox":
-            items = list_inbox(store, status="" if args.status == "all" else args.status, tag=args.tag)
-            return emit({"ok": True, "counts": inbox_counts(store), "items": items})
-        if args.command == "triage":
-            payload = json.load(sys.stdin) if args.to in {"node", "candidate"} else None
-            if args.to == "node":
-                project_ref = str(payload.get("project_id") or payload.get("project") or "").strip()
-                blocking = unacknowledged(classify_intent(
-                    payload, project=store.get_project(project_ref) if project_ref else None,
-                    nodes=store.list_nodes(effective_only=False), projects=store.list_projects(),
-                ), payload)
-                if blocking:
-                    return emit({"ok": False, "needs_confirmation": True, "findings": blocking,
-                                 "error": "预检未通过，未分流。用户确认后在 JSON 中加入 acknowledged_flags 重新提交。"},
-                                NEEDS_CONFIRMATION_EXIT)
-            return emit({"ok": True, **triage(store, args.inbox_id, args.to, reason=args.reason, payload=payload)})
         if args.command == "dashboard":
             from worklog_dashboard import export_dashboard
             output_dir = args.output_dir or settings.get("dashboard_dir") or str(Path(__file__).resolve().parent / "runtime" / "dashboard")
@@ -966,45 +930,18 @@ def main(argv: list[str] | None = None) -> int:
             if not node_id or not expected_hash:
                 raise WorklogError("revise-node-json需要node_id和expected_hash")
             return emit({"ok": True, "node": store.revise_node(node_id, changes, expected_hash)})
-        if args.command == "exclude-node-json":
-            payload = json.load(sys.stdin)
-            node_id = str(payload.get("node_id") or "").strip()
-            expected_hash = str(payload.get("expected_hash") or "").strip()
-            reason = str(payload.get("reason") or "").strip()
-            if not node_id or not expected_hash or not reason:
-                raise WorklogError("exclude-node-json需要node_id、expected_hash和reason")
-            with store.timed_stage("command_exclude_node"):
-                result = store.exclude_node(node_id, expected_hash, reason)
-            return emit({"ok": True, "result": result})
         if args.command == "record-issue-json":
             return emit({"ok": True, "issue": store.record_issue(json.load(sys.stdin))})
         if args.command == "resolve-issue-json":
             payload = json.load(sys.stdin)
             return emit({"ok": True, "issue": store.resolve_issue(str(payload.get("issue_id") or ""), payload)})
-        if args.command == "list-candidates":
-            return emit({"ok": True, "candidates": store.list_candidates(args.project)})
         if args.command == "method":
-            matches = [m for m in store.list_methods(status="") if m.get("method_id") == args.method_id]
-            if len(matches) != 1:
-                raise WorklogError("正式方法不存在或ID不唯一")
-            return emit({"ok": True, "method": matches[0]})
-        if args.command == "refresh-method-index":
-            return emit({"ok": True, "index": store.refresh_method_index()})
-        if args.command == "revise-method-json":
-            return emit({"ok": True, "method": store.revise_method(json.load(sys.stdin))})
-        if args.command == "propose-method-json":
-            return emit({"ok": True, "candidate": store.propose_method(json.load(sys.stdin))})
+            return emit({"ok": True, **run_method_action(store, args)})
         if args.command == "record-workflow-json":
             from workflow_assets import record_workflow_asset
             return emit({"ok": True, "workflow": record_workflow_asset(store, json.load(sys.stdin))})
-        if args.command == "confirm-method":
-            return emit({"ok": True, "method": store.confirm_method(args.candidate_id, args.expected_hash)})
         if args.command == "close-project":
             return emit({"ok": True, "result": store.close_project(args.project, allow_open=args.allow_open, summary=args.summary)})
-        if args.command == "normalize-existing-projects":
-            return emit({"ok": True, "result": store.normalize_existing_projects()})
-        if args.command == "humanize-storage":
-            return emit({"ok": True, "result": store.humanize_legacy_storage()})
         if args.command == "update-project":
             project = store.get_project(args.project)
             if not project:
@@ -1031,13 +968,6 @@ def main(argv: list[str] | None = None) -> int:
             return emit({"ok": True, "task": store.merge_tasks(args.canonical_task, args.duplicate_task)})
         if args.command == "move-task":
             return emit({"ok": True, "task": store.move_task(args.task_id, args.target_project)})
-        if args.command == "add-task":
-            task = store.create_task(
-                project=args.project, title=args.title, status=args.status,
-                description=args.description, required=not args.optional,
-            )
-            store.write_work_panorama_pages()
-            return emit({"ok": True, "task": task})
         if args.command == "task-update":
             changes = {
                 key: value for key, value in {
@@ -1049,20 +979,6 @@ def main(argv: list[str] | None = None) -> int:
             task = store.update_task(args.task_id, changes)
             store.write_work_panorama_pages()
             return emit({"ok": True, "task": task})
-        if args.command == "record":
-            node = store.record_node(
-                project=args.project, summary=args.summary, status=args.status, next_action=args.next_action, kind=args.kind,
-                source=args.source, occurred_at=args.occurred_at, related_path=args.related_path, include_in_report=not args.exclude_from_report,
-                track_type=args.track_type, lane_name=args.lane_name, relation_type=args.relation_type,
-                predecessor_ids=args.predecessor, parent_node_id=args.parent_node_id, keep_open=args.keep_open,
-                task_id=args.task_id, task_status=args.task_status, intent_type=args.intent_type,
-                muted=bool(args.mute_reason.strip()), mute_reason=args.mute_reason,
-            )
-            return emit({"ok": True, "node": node})
-        if args.command == "setup-panorama":
-            store.sync_native_views()
-            store.write_work_panorama_pages()
-            return emit({"ok": True, "migration": migration, "projects": len(store.list_projects()), "tasks": len(store.list_tasks())})
         if args.command == "preview":
             from reporting import build_report_preview
             if args.draft_review:
@@ -1099,9 +1015,6 @@ def main(argv: list[str] | None = None) -> int:
                 "plan_items": len(verified["plan_items"]),
                 "verification": verified["verification"],
             })
-        if args.command == "import-history":
-            from history_import import import_all
-            return emit({"ok": True, "result": import_all(store, settings["weekly_source_dir"])})
     except WorklogError as exc:
         return emit({"ok": False, "error": str(exc)}, 2)
     finally:

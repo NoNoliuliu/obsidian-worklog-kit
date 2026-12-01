@@ -6,6 +6,7 @@ from worklog_base import (  # noqa: F401
     _parse_frontmatter, _safe_yaml, completed_project_findings, copy, datetime, defaultdict, hashlib,
     headline_node, re, shutil
 )
+from worklog_derived import latest_node
 
 
 class IntegrityMixin:
@@ -68,14 +69,7 @@ class IntegrityMixin:
                 nodes_by_task[str(node.get("task_id"))].append(node)
         for task in tasks:
             task_nodes = nodes_by_task.get(str(task.get("task_id") or ""), [])
-            latest = max(
-                task_nodes,
-                key=lambda item: (
-                    str(item.get("occurred_at") or ""), str(item.get("created_at") or ""),
-                    int(item.get("revision") or 0), str(item.get("node_id") or ""),
-                ),
-                default=None,
-            )
+            latest = latest_node(task_nodes)
             expected_latest = str((latest or {}).get("node_id") or "")
             stored_latest = str(task.get("latest_node_id") or "")
             if stored_latest != expected_latest:
@@ -248,14 +242,7 @@ class IntegrityMixin:
                     effective_by_task[str(node.get("task_id"))].append(node)
             for task in self.list_tasks():
                 task_nodes = effective_by_task.get(str(task.get("task_id") or ""), [])
-                latest = max(
-                    task_nodes,
-                    key=lambda item: (
-                        str(item.get("occurred_at") or ""), str(item.get("created_at") or ""),
-                        int(item.get("revision") or 0), str(item.get("node_id") or ""),
-                    ),
-                    default=None,
-                )
+                latest = latest_node(task_nodes)
                 expected_latest = str((latest or {}).get("node_id") or "")
                 if str(task.get("latest_node_id") or "") == expected_latest:
                     continue

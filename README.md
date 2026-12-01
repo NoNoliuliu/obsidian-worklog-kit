@@ -26,8 +26,7 @@ Obsidian Worklog 是一套“AI 工作记录与周报系统”：一个可被 Cl
 | 工作散落在聊天、文档和脑子里，写周报时要翻半天 | 每次进展都以“工作节点”落到对应项目和任务下，周报按日期直接汇总来源 |
 | 换一个对话、换一个 AI 工具，项目背景就要重新讲一遍 | 任何支持 Skill 的 AI 工具都读同一个 Vault：`brief` 看全局，`context` 恢复单个项目的状态、进展和下一步 |
 | AI 记错、记重、把私人内容挂进业务项目 | 写入前自动预检，可疑记录先返回“需确认”；记错可一句话撤销，原文保留在审计历史中 |
-| 灵感和未确认的事项不知道放哪 | 先放进收件箱，确认后再分流为工作记录、方法候选或个人笔记 |
-| 做过的项目经验下次用不上 | 问题卡、方法候选和正式方法库形成经验链路；阶段收尾可一键汇总复盘证据 |
+| 做过的项目经验下次用不上 | 问题卡在读项目时自动带出本项目与同类项目的避坑，方法候选经确认进入正式方法库；阶段收尾可一键汇总复盘证据 |
 | 手写周报口径不一、容易漏项 | 周报草稿自动关联每条正文的来源节点，导出前校验覆盖完整、无内部路径编号、单元格不超长 |
 
 ## 核心概念
@@ -43,15 +42,13 @@ Obsidian Worklog 是一套“AI 工作记录与周报系统”：一个可被 Cl
 | **项目总览与关系图** | 每个项目的总览页（系统受控区自动同步）和 Canvas 工作关系图 | `项目管理/`、`周报系统/项目关系图/` |
 | **工作全景** | 首页与 Obsidian Bases 视图：本月工作、工作日历、进行中项目、待办与等待、成果索引 | `00-工作全景/` |
 | **问题卡与方法库** | 项目中的问题与决策；可复用做法先成为“候选”，经确认后进入正式方法库 | 项目目录、`方法论库/` |
-| **收件箱** | 尚未确认或归属不清的随手记，不进入项目、全景和周报 | `00-收件箱/` |
-| **个人笔记** | 与业务无关的个人内容，默认不参与工作检索 | `个人/随手记/` |
 
 工作分为三个领域：**项目管理**（有目标和结项边界）、**培训工作**（平台、培训实施、考试竞赛等持续工作）、**日常与专项工作**（单次或临时事项），可按自己的 Vault 调整。
 
 ## 功能一览
 
 ### 1. 快速恢复工作背景
-- `brief`：约 4–6K 字符的最小概览——近 7 天活跃项目、其他进行中项目（有问题卡的附最多 2 条避坑摘要 `pitfalls`）、等待/阻塞任务、待确认记录与收件箱数量。
+- `brief`：约 4–6K 字符的最小概览——近 7 天活跃项目、其他进行中项目（有问题卡的附最多 2 条避坑摘要 `pitfalls`）、等待/阻塞任务、待确认记录数量。
 - `context --project`：单个项目的任务、最近进展和工作线；默认精简并有字符上限，`--full` 返回总览正文、问题与方法列表。
 - `projects`、`tasks`、`graph`：项目清单（默认只含可见项目）、任务状态、主线与支线关系。
 
@@ -63,26 +60,22 @@ Obsidian Worklog 是一套“AI 工作记录与周报系统”：一个可被 Cl
 - **写前预检**：疑似重复、占位内容、“先记录之后修复”的需求池事项、内部分类调整、个人或机制内容、未来时间、等待中却写成催办、项目名多义——命中时返回 `needs_confirmation` 且不写入，经用户确认后带 `acknowledged_flags` 重新提交。
 - `--dry-run` 预演写入范围；`schema` 输出输入格式与样例；`idempotency_key` 保证重试不重复写入。
 - `undo`：一句话排除误记录（`--node-id` 或 `--last`），自动取哈希，保留审计历史。
+- `visibility`：节点显示级别只有一个字段——`正常`、`不进周报`（仍进项目摘要）、`只留档`（不进摘要和周报，记录保留）；`已排除` 只能经 `undo`。
 
-### 4. 收件箱与个人笔记
-- `capture`：先记下，不进项目和周报；`inbox` 查看待处理条目。
-- `triage`：确认后分流为工作节点（同样经过预检）、方法候选、个人笔记，或说明理由后丢弃；文件不删除。
-- `capture --personal`：个人内容直接写入 `个人/随手记/`，只在 `search --scope personal` 中出现。
-
-### 5. 周报
+### 4. 周报
 - `preview`：按日期汇总本期进展与下期计划，`--raw` 返回完整来源与指纹。
 - `preview --draft-review`：生成“来源已关联”的整理稿草稿，并标出需合并、需改写、超长的条目；`export_ready` 预先告诉你能否导出。
 - `save-review-json` / `export`：校验来源覆盖与指纹后导出 Excel，并生成逐项核验记录；原记录不因周报整理而改写。
 
-### 6. 经验沉淀与复盘
+### 5. 经验沉淀与复盘
 - `record-issue-json` / `resolve-issue-json`：问题与决策卡。
-- `propose-method-json` → `confirm-method`：方法候选经确认进入正式方法库，`revise-method-json` 按哈希受控修订。
+- `method --action propose` → `--action confirm`：方法候选经确认进入正式方法库，`--action revise` 按哈希受控修订，`method --method-id` 读取。
 - `retro`：只读汇总一条工作线的时间线、反馈与阻塞信号、相关问题卡，生成方法候选草稿（默认最近 30 条）。
 
-### 7. 看板
-- `dashboard`：导出 `dashboard.json` 与自包含静态 `dashboard.html`（计数、进行中项目、等待与阻塞、本周进展、收件箱），默认写到 Vault 之外。
+### 6. 看板
+- `dashboard`：导出 `dashboard.json` 与自包含静态 `dashboard.html`（计数、进行中项目、等待与阻塞、本周进展），默认写到 Vault 之外。
 
-### 8. 维护与一致性
+### 7. 维护与一致性
 - `audit-integrity`、`audit-structure`：只读检查重复 ID、断链、派生字段、目录占用等。
 - `repair-integrity`、`merge-projects`、`merge-tasks`、`move-task`、`move-project`、`rename-project`：先出计划、经批准后带哈希执行，失败自动恢复。
 - `close-project`：生成复盘并结项；存在未完成任务时须明确允许。
@@ -96,10 +89,8 @@ Obsidian Worklog 是一套“AI 工作记录与周报系统”：一个可被 Cl
 | “继续某某项目” | `context --project`，核对最新决定、版本和下一步，检索相关经验 |
 | “记一下：今天第二期培训开展了，观看 160 人” | `record-intent-json`；预检有疑问会先问你 |
 | “刚才那条记错了，撤掉” | `undo --last`（同一时间有多条时让你指定） |
-| “先放收件箱：培训日历也许可以自动生成” | `capture` |
-| “处理一下收件箱” | `inbox` → 逐条 `triage` |
 | “出本周周报” | `preview --draft-review` → 合并改写、核验事实 → `export` |
-| “这个阶段复盘一下” | `retro` → 提炼结论 → 你确认后 `propose-method-json` |
+| “这个阶段复盘一下” | `retro` → 提炼结论 → 你确认后 `method --action propose` |
 | “生成看板” | `dashboard` |
 | “检查一下数据有没有问题” | `audit-integrity`、`audit-structure` |
 
@@ -121,7 +112,7 @@ backend/worklog_cli.py  ── 命令解析、写前预检、只读 / 写入边�
    ├─ worklog_guard     写前预检、dry-run、输入 Schema
    ├─ worklog_search    检索            ├─ worklog_views      Bases、Canvas、工作全景
    ├─ worklog_knowledge 问题与方法      ├─ worklog_materials  项目资料索引
-   ├─ worklog_inbox     收件箱与个人笔记 ├─ worklog_integrity  审计与修复
+   ├─ worklog_derived   摘要与状态派生   ├─ worklog_integrity  审计与修复
    ├─ reporting / report_draft / weekly_export   周报预览、草稿与 Excel
    └─ worklog_dashboard / worklog_retro          看板与复盘草稿
    │
@@ -199,29 +190,28 @@ python3 skills/obsidian-worklog/scripts/record_worklog.py brief --pretty
 
 > 使用 obsidian-worklog，先读取 Skill 说明；只读列出我当前的项目，说明项目数和来源，不要写入。
 
-随后在测试 Vault 中依次试一次：录入（可先 `--dry-run`）、预检拦截与确认后重提、`undo`、收件箱分流、`preview --draft-review` 与导出。详细验收步骤见 [`references/setup.md`](skills/obsidian-worklog/references/setup.md)，操作流程见 [`references/workflow.md`](skills/obsidian-worklog/references/workflow.md)。
+随后在测试 Vault 中依次试一次：录入（可先 `--dry-run`）、预检拦截与确认后重提、`undo`、`preview --draft-review` 与导出。详细验收步骤见 [`references/setup.md`](skills/obsidian-worklog/references/setup.md)，操作流程见 [`references/workflow.md`](skills/obsidian-worklog/references/workflow.md)。
 
 ## 命令速查
 
 | 场景 | 命令 |
 |---|---|
 | 概览与查询 | `brief`、`projects`、`context`、`tasks`、`search`、`graph`、`node` |
-| 记录与修订 | `record-intent-json`（`--dry-run`）、`revise-node-json`、`exclude-node-json`、`undo`、`task-update`、`update-project`、`add-project`、`schema` |
-| 收件箱 | `capture`（`--personal`）、`inbox`、`triage` |
+| 记录与修订 | `record-intent-json`（`--dry-run`）、`revise-node-json`、`undo`、`task-update`、`update-project`、`add-project`、`schema` |
 | 周报 | `preview`（`--raw`、`--draft-review`）、`save-review-json`、`export` |
-| 经验 | `record-issue-json`、`resolve-issue-json`、`propose-method-json`、`confirm-method`、`method`、`list-candidates`、`revise-method-json`、`retro` |
+| 经验 | `record-issue-json`、`resolve-issue-json`、`method`（`--action read|list|propose|confirm|revise|refresh-index`）、`retro` |
 | 看板 | `dashboard` |
 | 维护 | `audit-integrity`、`audit-structure`、`repair-integrity`、`merge-projects`、`merge-tasks`、`move-task`、`move-project`、`rename-project`、`apply-project-maintenance`、`recover-project-maintenance`、`close-project` |
 | 资料索引 | `setup-project-experience`、`index-project-materials`、`audit-project-materials` |
 | 资料索引排除 | 点开头的隐藏目录始终不索引；`index-project-materials --exclude "outputs" --exclude "tmp_*"` 排除中间产物等过程目录（保存为项目规则，`--clear-excludes` 清空） |
 
-所有命令输出 JSON；查询命令不修改业务文件，加 `--timing` 可查看耗时。完整参数以 `--help` 为准。
+`--help` 只列日常命令，上表其余命令照常可用。所有命令输出 JSON；查询命令不修改业务文件，加 `--timing` 可查看耗时。完整参数以 `--help` 为准。
 
 ## 数据安全与可回滚
 
 - **全部本地**：数据是你 Vault 中的 Markdown 文件，后端不联网、不上传。
 - **写前检查**：可疑写入先返回需确认；写操作持有跨进程锁，避免多个 AI 工具同时写入时丢失更新。
-- **不删除历史**：更正保留修订链，误记录只标记排除；收件箱分流、目录清理都只移动或标记，不删除文件。
+- **不删除历史**：更正保留修订链，误记录只标记排除；目录清理只移动或标记，不删除文件。
 - **先备份再修改**：修复、归并、目录维护、节点迁移都先备份（默认 `周报系统/备份/`，可用 `backups_dir` 移到 Vault 之外），可按清单回滚。
 - **周报可追溯**：每份 Excel 附带 `.verification.json`，记录来源指纹与逐项整理依据。
 - **结构检查不等于事实正确**：`ok: true` 和审计通过只代表结构一致，自然语言内容仍需人工核对。
@@ -230,6 +220,7 @@ python3 skills/obsidian-worklog/scripts/record_worklog.py brief --pretty
 
 | 版本 | 主要变化 |
 |---|---|
+| 1.40.0 | 文档精简；删除旧命令（`record`、`record-json`、`add-task`、`exclude-node-json`、收件箱 `capture`/`inbox`/`triage` 等，调用时提示替代写法）；方法类合并为 `method --action`；`--help` 只列日常命令；摘要与状态统一由 `worklog_derived` 计算；节点显示开关统一为 `visibility` |
 | 1.37.1 | 项目总览同步区块的最新进度与下一步与项目摘要同口径（主线优先、跳过只留档节点） |
 | 1.37.0 | 项目摘要按主线取，支线不顶掉摘要（`summary_scope` 可恢复旧口径）；`revise-node-json` 不改任务/项目状态，已完成项目不被自动重开；新增节点只留档 `muted`（不进摘要、周报和近期进展，保留记录） |
 | 1.36.9 | `context --full` 与精简模式同口径返回 `pitfalls`；`brief` 每项目附最多 2 条避坑摘要；新增同类项目（同类别或同系列）避坑借鉴 `related_pitfalls`，`context` 与 `add-project` 返回 |
