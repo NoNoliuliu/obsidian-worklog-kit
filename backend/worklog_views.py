@@ -4,8 +4,8 @@ from __future__ import annotations
 from worklog_base import (  # noqa: F401
     Any, DAILY_CATEGORIES, DOMAIN_END, DOMAIN_START, Iterable, MANAGED_END, MANAGED_START, Path,
     UnknownProjectError, TRAINING_CATEGORIES, WorklogError, _atomic_write, _clean_cell, _parse_frontmatter,
-    _safe_filename, _safe_yaml, _separate_domain_block, _timed_method, _write_if_changed, date, hashlib,
-    json, re, shutil, time
+    _node_recency, _safe_filename, _safe_yaml, _separate_domain_block, _timed_method, _write_if_changed, date,
+    hashlib, headline_node, json, re, shutil, time
 )
 
 
@@ -262,23 +262,16 @@ views:
         projects = [self.get_project(project_id)] if project_id else self.list_projects()
         for project in (item for item in projects if item):
             graph = self.project_graph(project["project_id"])
-            latest = max(
-                graph["nodes"],
-                key=lambda item: (
-                    str(item.get("occurred_at") or ""),
-                    str(item.get("created_at") or ""),
-                    int(item.get("revision") or 0),
-                    str(item.get("node_id") or ""),
-                ),
-                default=None,
-            )
+            # Headline follows the main track (see headline_node); activity time counts every node.
+            latest = headline_node(graph["nodes"], project)
+            newest = max(graph["nodes"], key=_node_recency, default=None)
             project_path = Path(project["path"])
             meta, body = _parse_frontmatter(project_path)
             project_tasks = self.list_tasks(project["project_id"])
             derived = {
                 "latest_summary": latest.get("summary", "") if latest else "",
                 "next_action": latest.get("next_action", "") if latest else "",
-                "last_activity_at": latest.get("occurred_at", "") if latest else "",
+                "last_activity_at": newest.get("occurred_at", "") if newest else "",
                 "review_count": graph["review_count"],
                 "open_task_count": sum(item.get("status") != "已完成" for item in project_tasks),
                 "task_count": len(project_tasks),

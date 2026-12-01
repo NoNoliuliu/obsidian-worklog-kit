@@ -4,7 +4,7 @@ from __future__ import annotations
 from worklog_base import (  # noqa: F401
     Any, Counter, MANAGED_END, MANAGED_START, Path, _atomic_write, _clean_cell, _file_hash, _now,
     _parse_frontmatter, _safe_yaml, completed_project_findings, copy, datetime, defaultdict, hashlib,
-    re, shutil
+    headline_node, re, shutil
 )
 
 
@@ -85,14 +85,7 @@ class IntegrityMixin:
                 })
         for project in projects:
             project_nodes = nodes_by_project.get(str(project.get("project_id") or ""), [])
-            latest = max(
-                project_nodes,
-                key=lambda item: (
-                    str(item.get("occurred_at") or ""), str(item.get("created_at") or ""),
-                    int(item.get("revision") or 0), str(item.get("node_id") or ""),
-                ),
-                default=None,
-            )
+            latest = headline_node(project_nodes, project)
             expected_summary = (latest or {}).get("summary") or ""
             expected_next = (latest or {}).get("next_action") or ""
             if (project.get("latest_summary") or "") != expected_summary or (project.get("next_action") or "") != expected_next:

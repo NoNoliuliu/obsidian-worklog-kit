@@ -464,6 +464,7 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         for key in (
             "name", "major_work", "key_point", "project_status", "overview_path", "aliases",
             "work_domain", "work_category", "work_type", "project_mode", "view_tags", "display_in_views",
+            "summary_scope",
         ):
             if key in changes:
                 project[key] = changes[key]
@@ -656,7 +657,7 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             task_path = task_path.with_name(f"{task_path.stem}—{task_id[-6:]}{task_path.suffix}")
         _atomic_write(task_path, content)
         self._task_cache.pop(str(task_path), None)
-        self._sync_project_status_from_tasks(project_meta["project_id"])
+        self._sync_project_status_from_tasks(project_meta["project_id"], allow_reopen=bool(required) and status != "已完成")
         self.sync_native_views(project_meta["project_id"])
         self.write_work_panorama_pages()
         return self.get_task(task_id) or meta
@@ -696,7 +697,9 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         _atomic_write(path, content)
         self._task_cache.pop(str(path), None)
         if sync_project:
-            self._sync_project_status_from_tasks(task["project_id"])
+            # Only reopening a finished required task may reopen a completed project.
+            reopened = bool(task.get("required", True)) and old_status == "已完成" and new_status != "已完成"
+            self._sync_project_status_from_tasks(task["project_id"], allow_reopen=reopened)
             self.sync_native_views(task["project_id"])
             self.write_work_panorama_pages()
         return self.get_task(task_id) or task
@@ -827,7 +830,14 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             self.write_work_panorama_pages()
         return result
 
-    def _sync_project_status_from_tasks(self, project_id: str) -> None:
+    def _sync_project_status_from_tasks(self, project_id: str, *, allow_reopen: bool = False) -> None:
+        """Promote a bounded project to 已完成 once every required task is done.
+
+        A completed project is never reopened as a side effect (a node write/revision, or a
+        status change among already-open tasks); completed_project_findings warns about leftover
+        open tasks instead.  Only reopening a finished required task, adding a new open required
+        task (allow_reopen), or an explicit update-project reopens it.
+        """
         self._warning_project_ids.add(project_id)
         project = self.get_project(project_id)
         if not project or project.get("project_mode") != "bounded" or project.get("project_status") == "暂停":
@@ -836,6 +846,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         if not required:
             return
         desired = "已完成" if all(item.get("status") == "已完成" for item in required) else "进行中"
+        if project.get("project_status") == "已完成" and desired != "已完成" and not allow_reopen:
+            return
         if project.get("project_status") != desired:
             self.update_project(project_id, {"project_status": desired}, sync_overview=False)
 
@@ -998,6 +1010,9 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         review_state: str = "已确认",
         excluded: bool = False,
         exclusion_reason: str = "",
+        muted: bool = False,
+        mute_reason: str = "",
+        preserve_status: bool = False,
     ) -> dict[str, Any]:
         if not summary.strip():
             raise WorklogError("工作进展不能为空")
@@ -1128,6 +1143,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
                 "review_state": review_state,
                 "excluded": bool(excluded),
                 "exclusion_reason": exclusion_reason,
+                "muted": bool(muted),
+                "mute_reason": str(mute_reason or "").strip() if muted else "",
                 "created_at": created_at,
                 "summary": summary.strip(),
                 "next_action": next_action.strip(),
@@ -1150,7 +1167,12 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
                 if task_status:
                     task_changes["status"] = task_status
                 self.update_task(task_id, task_changes, sync_project=False)
-                self._sync_project_status_from_tasks(project_meta["project_id"])
+                # A revision only corrects the record: task/project status is left as it is
+                # unless the caller explicitly passes task_status.
+                if task_status or not preserve_status:
+                    reopened = (bool(task.get("required", True)) and task.get("status") == "已完成"
+                                and bool(task_status) and task_status != "已完成")
+                    self._sync_project_status_from_tasks(project_meta["project_id"], allow_reopen=reopened)
             if sync_overview:
                 with self.timed_stage("sync_overview"):
                     self.sync_overview(project_meta["project_id"])
@@ -1177,6 +1199,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         meta["include_in_report"] = _as_bool(meta.get("include_in_report", True))
         meta["keep_open"] = _as_bool(meta.get("keep_open", False))
         meta["excluded"] = _as_bool(meta.get("excluded", False))
+        meta["muted"] = _as_bool(meta.get("muted", False))
+        meta["mute_reason"] = str(meta.get("mute_reason") or "")
         meta["predecessor_ids"] = meta.get("predecessor_ids") or []
         meta["review_flags"] = meta.get("review_flags") or []
         meta["lane_id"] = meta.get("lane_id") or "main"
@@ -1511,9 +1535,11 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             "review_state": changes.get("review_state", old.get("review_state", "已确认")),
             "excluded": old.get("excluded", False),
             "exclusion_reason": old.get("exclusion_reason", ""),
+            "muted": _as_bool(changes.get("muted", old.get("muted", False))),
+            "mute_reason": changes.get("mute_reason", old.get("mute_reason", "")),
             "source_ref": changes.get("source_ref", ""),
         }
-        return self.record_node(**payload, check_source_ref=False)
+        return self.record_node(**payload, check_source_ref=False, preserve_status=True)
 
     def exclude_node(self, node_id: str, expected_hash: str, reason: str) -> dict[str, Any]:
         """Exclude one mistaken record and its revision chain without deleting audit history."""
@@ -1734,6 +1760,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             task_id=task["task_id"],
             task_status=task_status,
             intent_type=intent_type,
+            muted=_as_bool(payload.get("muted", False)),
+            mute_reason=str(payload.get("mute_reason") or ""),
         )
         return {
             "intent_type": intent_type,

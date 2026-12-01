@@ -47,8 +47,10 @@ def build_report_preview(
     projects = {item["project_id"]: item for item in store.list_projects()}
     from weekly_export import WEEKLY_NOISE_MARKERS, prepare_weekly_report_items
     all_nodes = store.list_nodes()
+    # Muted (只留档) nodes stay in the vault but never feed the weekly report or its plans.
     eligible = [item for item in all_nodes
-                if datetime.fromisoformat(str(item["occurred_at"])).date() <= range_end
+                if not item.get("muted")
+                and datetime.fromisoformat(str(item["occurred_at"])).date() <= range_end
                 and strip_management_noise(item.get("summary", ""))]
     nodes = []
     for item in eligible:

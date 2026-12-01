@@ -162,7 +162,7 @@ def recent_task_updates(
     grouped: dict[str, list[dict[str, Any]]] = {}
     for task in tasks:
         node = node_by_id.get(task.get("latest_node_id"))
-        if not node:
+        if not node or node.get("muted"):
             continue
         occurred = str(node.get("occurred_at") or "")
         if since is not None and occurred[:10] < since.isoformat():
@@ -210,8 +210,10 @@ def list_changes(
 
 
 def _attach_task_updates(item: dict[str, Any], updates: list[dict[str, Any]]) -> None:
-    # One updated task is already what latest_summary shows; only parallel movement adds information.
-    if len(updates) >= 2:
+    # One updated task is usually what latest_summary shows; parallel movement, or a single
+    # branch update that the main-track headline does not show, adds information.
+    headline = str(item.get("latest_summary") or "")[:30]
+    if len(updates) >= 2 or (updates and str(updates[0].get("summary") or "")[:30] != headline):
         item["recent_task_updates"] = updates[:TASK_UPDATES_PER_PROJECT]
         if len(updates) > TASK_UPDATES_PER_PROJECT:
             item["more_task_updates"] = len(updates) - TASK_UPDATES_PER_PROJECT
@@ -533,6 +535,7 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--task-id", default="")
     record.add_argument("--task-status", default="")
     record.add_argument("--intent-type", default="")
+    record.add_argument("--mute-reason", default="", help="只留档：不进项目摘要、周报和近期进展，但保留记录")
     sub.add_parser("record-json")
     record_intent = sub.add_parser("record-intent-json", help="从标准输入读取AI判断后的记录意图；写前预检，命中需确认时不写入")
     record_intent.add_argument("--dry-run", action="store_true", help="只做预检并给出将写入的项目、任务和节点，不写文件")
@@ -600,6 +603,8 @@ def build_parser() -> argparse.ArgumentParser:
     update_project.add_argument("--project-mode")
     update_project.add_argument("--overview-path")
     update_project.add_argument("--display-in-views", choices=("true", "false"))
+    update_project.add_argument("--summary-scope", choices=("主线", "全部"),
+                                help="项目摘要取值范围：主线（默认，支线不顶掉摘要）或全部节点")
     update_project.add_argument("--view-tag", action="append", default=[], help="全量替换标签集合；重复传入所有需保留的标签")
     update_project.add_argument("--add-alias", action="append", default=[])
     move_project = sub.add_parser("move-project", help="只读预览单项目目录搬移及引用变更，不直接执行")
@@ -862,6 +867,7 @@ def main(argv: list[str] | None = None) -> int:
                 parent_node_id=payload.get("parent_node_id", ""), start_time=payload.get("start_time"), end_time=payload.get("end_time"),
                 keep_open=payload.get("keep_open", False),
                 task_id=payload.get("task_id", ""), task_status=payload.get("task_status", ""), intent_type=payload.get("intent_type", ""),
+                muted=bool(payload.get("muted", False)), mute_reason=payload.get("mute_reason", ""),
             )
             return emit({"ok": True, "node": node})
         if args.command == "capture":
@@ -1009,7 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
                     "name": args.name, "project_status": args.status, "major_work": args.major_work, "key_point": args.key_point,
                     "work_domain": args.work_domain, "work_category": args.work_category,
                     "work_type": args.work_type, "project_mode": args.project_mode,
-                    "overview_path": args.overview_path,
+                    "overview_path": args.overview_path, "summary_scope": args.summary_scope,
                 }.items() if value is not None
             }
             if args.display_in_views is not None:
@@ -1050,6 +1056,7 @@ def main(argv: list[str] | None = None) -> int:
                 track_type=args.track_type, lane_name=args.lane_name, relation_type=args.relation_type,
                 predecessor_ids=args.predecessor, parent_node_id=args.parent_node_id, keep_open=args.keep_open,
                 task_id=args.task_id, task_status=args.task_status, intent_type=args.intent_type,
+                muted=bool(args.mute_reason.strip()), mute_reason=args.mute_reason,
             )
             return emit({"ok": True, "node": node})
         if args.command == "setup-panorama":

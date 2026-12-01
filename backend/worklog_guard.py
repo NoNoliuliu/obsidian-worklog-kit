@@ -217,6 +217,7 @@ def plan_intent(store: Any, payload: dict[str, Any]) -> dict[str, Any]:
             "task_status": str(payload.get("task_status") or ""),
             "occurred_at": str(payload.get("occurred_at") or ""),
             "include_in_report": payload.get("include_in_report", True),
+            "muted": bool(payload.get("muted", False)),
             "summary": summary, "next_action": str(payload.get("next_action") or ""),
         },
     }
@@ -243,6 +244,8 @@ INTENT_SCHEMA: dict[str, Any] = {
         "occurred_at": {"type": "string", "description": "ISO 时间；默认当前时间"},
         "related_path": {"type": "string"},
         "include_in_report": {"type": "boolean"},
+        "muted": {"type": "boolean", "description": "只留档：不进项目摘要、周报和近期进展，保留记录"},
+        "mute_reason": {"type": "string"},
         "idempotency_key": {"type": "string", "description": "重试时保持不变，避免重复写入"},
         "lane_name": {"type": "string"},
         "track_type": {"enum": ["主线", "支线", "子任务"]},
@@ -270,7 +273,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "properties": {
                 "node_id": {"type": "string"},
                 "expected_hash": {"type": "string", "description": "node --node-id 返回的 hash"},
-                "changes": {"type": "object", "description": "要修订的节点字段，如 summary、next_action、status、occurred_at"},
+                "changes": {"type": "object", "description": "要修订的节点字段，如 summary、next_action、status、occurred_at、muted、mute_reason；只改节点，不改任务/项目状态（显式传 task_status 才改任务状态）"},
             },
         },
         "example": {"node_id": "node-20261012104820-xxxxxxxx", "expected_hash": "<64位hash>",
