@@ -57,6 +57,13 @@ def build_review_draft(report: dict[str, Any], store: Any = None) -> dict[str, A
             "point_sources": list(points.values()),
             "omitted_sources": {},
         })
+    for pair in report.get("cross_project_duplicates", []):
+        left, right = pair["nodes"]
+        notes.append({"type": "cross_project_duplicate", "projects": [left["project_name"], right["project_name"]],
+                      "node_ids": [left["node_id"], right["node_id"]], "similarity": pair["similarity"],
+                      "shared_ids": pair["shared_ids"],
+                      "message": "两个项目疑似记录了同一事项：只在主记录项目保留一条，另一条写进 omitted_sources（理由如「主记录见X项目」）；"
+                                 "确属不同事项时在 kept_cross_project_pairs 写明理由"})
     plan_items = []
     for item in report.get("plan_items", []):
         for index, text in enumerate(item.get("points", [])):
@@ -105,3 +112,25 @@ def export_blockers(store: Any, reviewed: dict[str, Any]) -> list[dict[str, Any]
                                  "message": f"单元格约需行高 {height:.0f}，超过 Excel 上限 {EXCEL_MAX_ROW_HEIGHT}；合并连续进展或压缩措辞",
                                  "chars": len(text)})
     return blockers
+
+
+def pair_key(node_ids: list[str]) -> str:
+    return ",".join(sorted(node_ids))
+
+
+def unresolved_cross_project_pairs(report: dict[str, Any], review: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Pairs from ``cross_project_duplicates`` that the review still reports twice without a reason."""
+    if not review:
+        return list(report.get("cross_project_duplicates", []))
+    kept_reasons = {pair_key(str(key).split(",")): str(reason).strip()
+                    for key, reason in (review.get("kept_cross_project_pairs") or {}).items()}
+    used: set[str] = set()
+    for item in review.get("current_items", []):
+        for group in item.get("point_sources", []):
+            used.update(group)
+    unresolved = []
+    for pair in report.get("cross_project_duplicates", []):
+        ids = [node["node_id"] for node in pair["nodes"]]
+        if all(node_id in used for node_id in ids) and not kept_reasons.get(pair_key(ids)):
+            unresolved.append(pair)
+    return unresolved

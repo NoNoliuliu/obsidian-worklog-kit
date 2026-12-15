@@ -44,6 +44,11 @@ class IntegrityMixin:
                 issues["orphan_tasks"].append({"task_id": task.get("task_id"), "path": task.get("path")})
             elif task.get("project_name") and task.get("project_name") != project.get("name"):
                 issues["task_project_name_mismatches"].append({"task_id": task.get("task_id")})
+            primary_id = str(task.get("primary_task_id") or "")
+            if primary_id:
+                primary = task_by_id.get(primary_id)
+                if not primary or primary.get("primary_task_id") or primary.get("project_id") == task.get("project_id"):
+                    issues["broken_primary_links"].append({"task_id": task.get("task_id"), "primary_task_id": primary_id})
         for node in nodes:
             project = project_by_id.get(node.get("project_id"))
             excluded = bool(node.get("excluded"))

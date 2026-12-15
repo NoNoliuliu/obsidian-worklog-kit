@@ -600,11 +600,28 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         for node in self.list_nodes():
             if node.get("task_id"):
                 latest.setdefault(node["task_id"], node)
-        return [{**task, "current_progress": latest.get(task["task_id"], {}).get("summary", ""),
-                 "next_action": latest.get(task["task_id"], {}).get("next_action", ""),
-                 "progress_at": latest.get(task["task_id"], {}).get("occurred_at", ""),
-                 "description_role": "背景说明；当前进展与下一步以最新有效工作节点为准"}
-                for task in tasks]
+        all_tasks = {item["task_id"]: item for item in self.list_tasks()} if tasks else {}
+        references: dict[str, list[dict[str, Any]]] = {}
+        for item in all_tasks.values():
+            if item.get("primary_task_id"):
+                references.setdefault(str(item["primary_task_id"]), []).append(
+                    {"task_id": item["task_id"], "title": item.get("title"), "project_name": item.get("project_name")})
+        result = []
+        for task in tasks:
+            primary = all_tasks.get(str(task.get("primary_task_id") or ""))
+            source_id = primary["task_id"] if primary else task["task_id"]
+            row = {**task, "current_progress": latest.get(source_id, {}).get("summary", ""),
+                   "next_action": latest.get(source_id, {}).get("next_action", ""),
+                   "progress_at": latest.get(source_id, {}).get("occurred_at", ""),
+                   "description_role": "背景说明；当前进展与下一步以最新有效工作节点为准"}
+            if primary:
+                row["primary_task"] = {"task_id": primary["task_id"], "title": primary.get("title"),
+                                       "project_name": primary.get("project_name"), "status": primary.get("status")}
+                row["description_role"] = "关联引用：进展、下一步与状态以主事项为准，本任务不单独维护"
+            if references.get(task["task_id"]):
+                row["linked_references"] = references[task["task_id"]]
+            result.append(row)
+        return result
 
     @_timed_method
     def create_task(
@@ -681,7 +698,9 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         return self.get_task(task_id) or meta
 
     @_timed_method
-    def update_task(self, task_id: str, changes: dict[str, Any], *, sync_project: bool = True) -> dict[str, Any]:
+    def update_task(
+        self, task_id: str, changes: dict[str, Any], *, sync_project: bool = True, follow_primary: bool = False,
+    ) -> dict[str, Any]:
         task = self.get_task(task_id)
         if not task:
             raise WorklogError(f"任务不存在：{task_id}")
@@ -691,9 +710,14 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         new_status = changes.get("status", old_status)
         if new_status not in VALID_STATUSES:
             raise WorklogError(f"无效任务状态：{new_status}")
+        if task.get("primary_task_id") and new_status != old_status and not follow_primary:
+            primary = self.get_task(str(task["primary_task_id"])) or {}
+            raise WorklogError(
+                f"任务「{task.get('title')}」是「{primary.get('project_name', '')}·{primary.get('title', task['primary_task_id'])}」"
+                "的关联引用，状态随主事项变化；要单独维护请先 task-update --unlink-primary")
         allowed = {
             "title", "aliases", "status", "required", "track_type", "lane_name", "parent_task_id",
-            "predecessor_task_ids", "latest_node_id", "description", "related_path",
+            "predecessor_task_ids", "latest_node_id", "description", "related_path", "primary_task_id",
         }
         description = changes.get("description", task.pop("description", ""))
         related_path = changes.get("related_path", task.pop("related_path", ""))
@@ -720,7 +744,38 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             self._sync_project_status_from_tasks(task["project_id"], allow_reopen=reopened)
             self.sync_native_views(task["project_id"])
             self.write_work_panorama_pages()
+        if new_status != old_status and not task.get("primary_task_id"):
+            # Linked references in other projects follow their primary item.
+            for reference in self.list_tasks():
+                if reference.get("primary_task_id") == task_id and reference.get("status") != new_status:
+                    self.update_task(reference["task_id"], {"status": new_status}, follow_primary=True)
         return self.get_task(task_id) or task
+
+    def link_task(self, task_id: str, primary_task_id: str) -> dict[str, Any]:
+        """Make ``task_id`` a reference of ``primary_task_id`` (one item, one primary record)."""
+        task, primary = self.get_task(task_id), self.get_task(primary_task_id)
+        if not task or not primary:
+            raise WorklogError(f"任务不存在：{task_id if not task else primary_task_id}")
+        if task["task_id"] == primary["task_id"]:
+            raise WorklogError("不能把任务关联到自身")
+        if task.get("project_id") == primary.get("project_id"):
+            raise WorklogError("同一项目内的重复任务请用 merge-tasks；关联主事项只用于跨项目")
+        if primary.get("primary_task_id"):
+            raise WorklogError(f"「{primary.get('title')}」本身是关联引用，请直接关联到它的主事项 {primary['primary_task_id']}")
+        if any(item.get("primary_task_id") == task["task_id"] for item in self.list_tasks()):
+            raise WorklogError(f"「{task.get('title')}」已是其他任务的主事项，不能再作为引用；如需调整先解除那些关联")
+        changes: dict[str, Any] = {"primary_task_id": primary["task_id"]}
+        if task.get("status") != primary.get("status"):
+            changes["status"] = primary.get("status")
+        return self.update_task(task["task_id"], changes, follow_primary=True)
+
+    def unlink_task(self, task_id: str) -> dict[str, Any]:
+        task = self.get_task(task_id)
+        if not task:
+            raise WorklogError(f"任务不存在：{task_id}")
+        if not task.get("primary_task_id"):
+            return task
+        return self.update_task(task["task_id"], {"primary_task_id": ""}, follow_primary=True)
 
     def close_superseded_tasks(self, *, dry_run: bool = False) -> dict[str, Any]:
         """Close unfinished tasks that have a later node on the same work lane.
@@ -1778,6 +1833,16 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
 
         node_status = str(payload.get("node_status") or payload.get("status") or "进行中")
         task_status = str(payload.get("task_status") or "")
+        visibility = str(payload.get("visibility") or "")
+        mute_reason = str(payload.get("mute_reason") or "")
+        if task.get("primary_task_id"):
+            # One item, one primary record: the reference side only keeps an archived note.
+            primary = self.get_task(str(task["primary_task_id"])) or {}
+            task_status = ""
+            if not visibility and not _as_bool(payload.get("muted", False)):
+                visibility = "只留档"
+                mute_reason = mute_reason or (
+                    f"关联引用，主记录见「{primary.get('project_name', '')}」·{primary.get('title', '')}")
         kind = str(payload.get("kind") or ("产出" if intent_type == "成果" else ("状态变化" if intent_type == "状态变化" else "进展")))
         track_type = str(payload.get("track_type") or task.get("track_type") or "主线")
         relation_type = str(payload.get("relation_type") or ("分叉" if intent_type == "支线" else "顺序"))
@@ -1805,8 +1870,8 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
             task_status=task_status,
             intent_type=intent_type,
             muted=_as_bool(payload.get("muted", False)),
-            mute_reason=str(payload.get("mute_reason") or ""),
-            visibility=str(payload.get("visibility") or ""),
+            mute_reason=mute_reason,
+            visibility=visibility,
         )
         return {
             "intent_type": intent_type,

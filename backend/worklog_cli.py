@@ -39,6 +39,7 @@ CONTEXT_PROJECT_FIELDS = (
 CONTEXT_TASK_FIELDS = (
     "task_id", "title", "status", "next_action", "latest_node_id", "required",
 )
+CONTEXT_TASK_LINK_FIELDS = ("primary_task", "linked_references")  # only shown when present
 CONTEXT_NODE_FIELDS = (
     "node_id", "task_id", "occurred_at", "kind", "status", "summary",
     "next_action", "source", "related_path",
@@ -47,7 +48,7 @@ CONTEXT_NODE_FIELDS = (
 READ_ONLY_COMMANDS = {
     "projects", "brief", "changes", "context", "tasks", "search", "graph", "preview", "audit-integrity",
     "audit-project-materials", "audit-structure", "node", "move-project", "rename-project", "recover-project-maintenance",
-    "schema", "dashboard", "retro",
+    "schema", "dashboard", "retro", "audit-duplicates",
 }
 NEEDS_CONFIRMATION_EXIT = 3
 UNDO_WINDOW = timedelta(hours=24)
@@ -123,13 +124,35 @@ def run_intent_batch(store: WorklogStore, items: list[Any], *, dry_run: bool) ->
         raise WorklogError(f"批量记录须为 1–{BATCH_LIMIT} 个 JSON 对象组成的数组")
     nodes = store.list_nodes(effective_only=False)
     projects = store.list_projects()
+    tasks = store.list_tasks()
     checks = []
     for index, item in enumerate(items):
         ref = str(item.get("project_id") or item.get("project") or "").strip()
         project = store.get_project(ref) if ref else None
-        findings = classify_intent(item, project=project, nodes=nodes, projects=projects)
+        findings = classify_intent(item, project=project, nodes=nodes, projects=projects, tasks=tasks)
         checks.append({"index": index, "findings": findings, "blocking": unacknowledged(findings, item),
                        "warnings": intent_warnings(project)})
+    # Two items of the same batch can also be one item written into two projects.
+    from worklog_crossdup import match_evidence
+    for later in range(len(items)):
+        for earlier in range(later):
+            left, right = items[earlier], items[later]
+            if any(str(x.get("visibility") or "") in {"只留档", "不进周报"} or x.get("muted") is True
+                   for x in (left, right)):
+                continue
+            left_ref = str(left.get("project_id") or left.get("project") or "").strip()
+            right_ref = str(right.get("project_id") or right.get("project") or "").strip()
+            if not left_ref or left_ref == right_ref:
+                continue
+            evidence = match_evidence(str(left.get("summary") or ""), str(right.get("summary") or ""))
+            if not evidence:
+                continue
+            finding = {"code": "possible_cross_project_duplicate",
+                       "message": "同一批次中另一条记录疑似同一事项、写入了不同项目",
+                       "evidence": {"match": "batch", "other_index": earlier, **evidence}}
+            checks[later]["findings"].append(finding)
+            checks[later]["blocking"] = unacknowledged(checks[later]["findings"], right)
+            break
     blocked = [{"index": c["index"], "findings": c["blocking"]} for c in checks if c["blocking"]]
     warnings = [{**w, "index": c["index"]} for c in checks for w in c["warnings"]]
     if dry_run:
@@ -390,7 +413,9 @@ def compact_project_context(context: dict[str, Any], summary_chars: int = 500) -
     pitfalls, pitfalls_more = select_pitfalls(issues)
     return {
         "project": select(context.get("project", {}), CONTEXT_PROJECT_FIELDS),
-        "open_tasks": [select(item, CONTEXT_TASK_FIELDS) for item in open_tasks],
+        "open_tasks": [{**select(item, CONTEXT_TASK_FIELDS),
+                        **{key: item[key] for key in CONTEXT_TASK_LINK_FIELDS if item.get(key)}}
+                       for item in open_tasks],
         "recent_nodes": [select(item, CONTEXT_NODE_FIELDS) for item in recent_nodes],
         "work_lines": [lane(item) for item in context.get("work_lines", [])],
         "pitfalls": pitfalls,
@@ -580,6 +605,12 @@ def build_parser() -> argparse.ArgumentParser:
     node.add_argument("--node-id", required=True)
     integrity = sub.add_parser("audit-integrity", help="只读核查项目、任务、节点及关系完整性")
     integrity.add_argument("--pretty", action="store_true", help="兼容格式选项；审计默认已输出多行JSON")
+    duplicates = sub.add_parser("audit-duplicates", help="只读找出同一事项在多个项目重复记录、会让周报月报重复的节点对")
+    duplicates.add_argument("--since-days", type=int, default=90, help="只看最近 N 天发生的记录，默认 90")
+    duplicates.add_argument("--start", help="起始日期 YYYY-MM-DD（与 --end 一起用时忽略 --since-days）")
+    duplicates.add_argument("--end", help="结束日期 YYYY-MM-DD")
+    duplicates.add_argument("--include-hidden", action="store_true", help="同时检查不进工作视图的隐藏项目")
+    duplicates.add_argument("--pretty", action="store_true", help="兼容格式选项；审计默认已输出多行JSON")
     structure = sub.add_parser("audit-structure", help="只读检查项目路径、分类、重复占用及疑似未关联文件")
     structure.add_argument("--pretty", action="store_true", help="兼容格式选项；审计默认已输出多行JSON")
     repair = sub.add_parser("repair-integrity", help="备份并修复重复ID、断链和派生字段")
@@ -693,6 +724,9 @@ def build_parser() -> argparse.ArgumentParser:
     update_task.add_argument("--description")
     update_task.add_argument("--track-type", choices=("主线", "支线", "子任务"))
     update_task.add_argument("--lane-name")
+    update_task.add_argument("--primary-task-id",
+                             help="把本任务关联为另一项目中主事项的引用：进展与状态以主事项为准，本侧新记录自动只留档")
+    update_task.add_argument("--unlink-primary", action="store_true", help="解除与主事项的关联，恢复独立维护")
     preview = sub.add_parser("preview", help="生成周报预览JSON")
     preview.add_argument("--start")
     preview.add_argument("--end")
@@ -859,6 +893,20 @@ def main(argv: list[str] | None = None) -> int:
             with store.timed_stage("command_audit_integrity"):
                 audit = store.audit_integrity()
             return emit({"ok": audit["ok"], "audit": audit}, 0 if audit["ok"] else 2)
+        if args.command == "audit-duplicates":
+            from worklog_crossdup import cross_project_pairs
+            end_day = date.fromisoformat(args.end) if args.end else date.today()
+            start_day = date.fromisoformat(args.start) if args.start else end_day - timedelta(days=max(args.since_days, 1))
+            visible = {item["project_id"] for item in store.list_projects()
+                       if args.include_hidden or item.get("display_in_views", True) is not False}
+            nodes = [item for item in store.list_nodes(effective_only=False)
+                     if item.get("project_id") in visible
+                     and start_day.isoformat() <= str(item.get("occurred_at") or "")[:10] <= end_day.isoformat()]
+            pairs = cross_project_pairs(nodes, store.list_tasks())
+            return emit({"ok": True, "range": {"start": start_day.isoformat(), "end": end_day.isoformat()},
+                         "pair_count": len(pairs), "pairs": pairs,
+                         "hint": "逐对核对：同一事项只保留主记录（另一条 revise-node-json 设只留档），"
+                                 "并用 task-update --primary-task-id 关联两个任务；确属不同事项的不处理。"})
         if args.command == "audit-structure":
             with store.timed_stage("command_audit_structure"):
                 audit = store.audit_structure()
@@ -929,6 +977,7 @@ def main(argv: list[str] | None = None) -> int:
             findings = classify_intent(
                 payload, project=project,
                 nodes=store.list_nodes(effective_only=False), projects=store.list_projects(),
+                tasks=store.list_tasks(),
             )
             blocking = unacknowledged(findings, payload)
             if args.dry_run:
@@ -1032,7 +1081,13 @@ def main(argv: list[str] | None = None) -> int:
                     "lane_name": args.lane_name,
                 }.items() if value is not None
             }
-            task = store.update_task(args.task_id, changes)
+            if args.primary_task_id and args.unlink_primary:
+                raise WorklogError("--primary-task-id 与 --unlink-primary 不能同时使用")
+            if args.unlink_primary:
+                store.unlink_task(args.task_id)
+            if args.primary_task_id:
+                store.link_task(args.task_id, args.primary_task_id)
+            task = store.update_task(args.task_id, changes) if changes else store.get_task(args.task_id)
             store.write_work_panorama_pages()
             return emit({"ok": True, "task": task})
         if args.command == "preview":
@@ -1051,6 +1106,18 @@ def main(argv: list[str] | None = None) -> int:
             )
             report = build_report_preview(store, args.start, args.end)
             review = json.loads(Path(args.review_file).read_text(encoding="utf-8")) if args.review_file else None
+            from report_draft import pair_key, unresolved_cross_project_pairs
+            unresolved = unresolved_cross_project_pairs(report, review or report.get("review"))
+            if unresolved:
+                return emit({
+                    "ok": False, "needs_confirmation": True,
+                    "cross_project_duplicates": [{"pair": pair_key([n["node_id"] for n in item["nodes"]]),
+                                                  "projects": [n["project_name"] for n in item["nodes"]],
+                                                  "summaries": [n["summary"] for n in item["nodes"]],
+                                                  "shared_ids": item["shared_ids"]} for item in unresolved],
+                    "error": "整理稿把疑似同一事项在两个项目各写了一次。只保留主记录那条（另一条放 omitted_sources 并写理由），"
+                             "或确属不同事项时在整理稿 kept_cross_project_pairs 中按 pair 写明理由后重新导出。",
+                }, NEEDS_CONFIRMATION_EXIT)
             output = export_weekly_report(
                 store,
                 template_path=settings.get("template_path"),

@@ -117,6 +117,8 @@ def build_report_preview(
     for task_id, task in tasks.items():
         if str(task.get("created_at", ""))[:10] > range_end.isoformat():
             continue
+        if task.get("primary_task_id") in tasks:
+            continue  # linked reference: the primary item carries the plan
         status = task_status_at_end(task)
         if status == "已完成":
             continue
@@ -162,6 +164,11 @@ def build_report_preview(
         "current_items": prepare_weekly_report_items(store, list(current_map.values())),
         "plan_items": prepare_weekly_report_items(store, list(plan_map.values())),
     }, eligible, list(tasks.values()), list(projects.values()))
+    # Not part of source_digest: a reading aid for merging one item recorded in two projects.
+    from worklog_crossdup import cross_project_pairs
+    reported = {node_id for item in report["current_items"] for node_id in item.get("source_node_ids", [])}
+    report["cross_project_duplicates"] = cross_project_pairs(
+        [item for item in nodes if item["node_id"] in reported], tasks.values(), window_days=min(7, (range_end - range_start).days))
     saved_review = store.drafts_dir / f"{range_start}_{range_end}.content-review.json"
     if use_review and saved_review.exists():
         try:

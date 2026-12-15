@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any, Iterable
 
 from worklog_base import new_project_spec  # noqa: E402
+from worklog_crossdup import find_cross_project_match, linked_task_ids
 from worklog_core import (
     VALID_INTENT_TYPES, VALID_ISSUE_STATUSES, UnknownProjectError, WorklogError, _search_normalize,
     normalize_source,
@@ -49,7 +50,11 @@ FLAG_MESSAGES = {
     "waiting_as_chase": "等待对方反馈时下一步写成了催办/督促",
     "personal_or_mechanism": "像个人内容、Skill 资产或工作机制，不属于业务工作记录",
     "ambiguous_project": "项目名能匹配多个项目",
+    "possible_cross_project_duplicate": "其他项目近期已有疑似同一事项的记录（措辞相近或同一需求单号/编号）；"
+                                        "同一事项只保留一条主记录，另一侧用 task-update --primary-task-id 关联，或本条设只留档",
+    "linked_reference_task": "目标任务是关联引用，进展应记在主事项上；确需保留本侧口径时放行后自动设为只留档",
 }
+CROSS_TASK_RATIO = 0.8
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -115,9 +120,48 @@ def matching_projects(reference: str, projects: Iterable[dict[str, Any]]) -> lis
     return names
 
 
+def _target_task(payload: dict[str, Any], project: dict[str, Any] | None,
+                 tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    task_id = str(payload.get("task_id") or "").strip()
+    if task_id:
+        return next((item for item in tasks if item.get("task_id") == task_id), None)
+    title = _search_normalize(str(payload.get("task_title") or ""))
+    if not title or not project:
+        return None
+    return next((item for item in tasks if item.get("project_id") == project["project_id"]
+                 and _search_normalize(str(item.get("title") or "")) == title), None)
+
+
+def _similar_open_task(title: str, project_id: str, tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """An open task in another project whose title reads like the new task (same item, second home)."""
+    target = _search_normalize(title)
+    if len(target) < 6:
+        return None
+    best: tuple[float, dict[str, Any]] | None = None
+    for task in tasks:
+        if task.get("project_id") == project_id or task.get("status") not in OPEN_TASK_STATUSES:
+            continue
+        if task.get("primary_task_id"):
+            continue
+        candidate = _search_normalize(str(task.get("title") or ""))
+        if len(candidate) < 6:
+            continue
+        matcher = difflib.SequenceMatcher(None, target, candidate, autojunk=False)
+        if matcher.quick_ratio() < CROSS_TASK_RATIO:
+            continue
+        ratio = matcher.ratio()
+        if ratio >= CROSS_TASK_RATIO and (best is None or ratio > best[0]):
+            best = (ratio, task)
+    if best is None:
+        return None
+    task = best[1]
+    return {"match": "task", "task_id": task.get("task_id"), "task_title": task.get("title"),
+            "project_name": task.get("project_name"), "status": task.get("status"), "similarity": round(best[0], 3)}
+
+
 def classify_intent(
     payload: dict[str, Any], *, project: dict[str, Any] | None, nodes: list[dict[str, Any]],
-    projects: list[dict[str, Any]], now: datetime | None = None,
+    projects: list[dict[str, Any]], now: datetime | None = None, tasks: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Return blocking findings for one record-intent payload; empty means it may be written."""
     now = now or datetime.now()
@@ -132,6 +176,24 @@ def classify_intent(
         duplicate = find_duplicate(summary, project["project_id"], nodes, now=now)
         if duplicate:
             findings.append(_finding("possible_duplicate", **duplicate))
+    tasks = list(tasks or [])
+    target_task = _target_task(payload, project, tasks)
+    is_reference = bool(target_task and target_task.get("primary_task_id"))
+    if is_reference:
+        primary = next((item for item in tasks if item.get("task_id") == target_task.get("primary_task_id")), {})
+        findings.append(_finding("linked_reference_task", primary_task_id=target_task.get("primary_task_id"),
+                                 primary_task_title=primary.get("title"), primary_project=primary.get("project_name")))
+    archived = (str(payload.get("visibility") or "") in {"只留档", "不进周报"}
+                or payload.get("muted") is True or payload.get("include_in_report") is False)
+    if project and summary and not replay and not is_reference and not archived:
+        linked = linked_task_ids(tasks, str(target_task["task_id"])) if target_task else set()
+        match = find_cross_project_match(summary, project["project_id"], payload.get("occurred_at") or now,
+                                         nodes, exclude_task_ids=linked)
+        if not match and not target_task and str(payload.get("intent_type") or "") in {"新任务", "支线", "单次事项"}:
+            match = _similar_open_task(str(payload.get("task_title") or ""), project["project_id"], tasks)
+        if match:
+            findings.append(_finding("possible_cross_project_duplicate", **({"match": "node", **match}
+                                                                             if "match" not in match else match)))
     if len(_search_normalize(summary)) < 4 or PLACEHOLDER_PATTERN.match(summary):
         findings.append(_finding("placeholder_summary"))
     if BACKLOG_PATTERN.search(text):
