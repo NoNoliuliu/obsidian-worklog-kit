@@ -2,7 +2,7 @@
 name: obsidian-worklog
 description: 使用 Obsidian 工作记录后端查询项目背景、归档已确认的进展和任务、复用经验，并预览或导出周报。使用仓库附带后端并配置个人 Vault 后运行。
 metadata:
-  version: "1.43.0-share"
+  version: "1.44.0-share"
 ---
 
 # Obsidian 工作记录
@@ -21,8 +21,8 @@ python3 "/你的/Skill目录/obsidian-worklog/scripts/record_worklog.py" <命令
 
 | 请求 | 处理方式 |
 |---|---|
-| 查看工作、恢复项目背景 | 先 `brief`（近期项目、等待/阻塞任务），再用 `context --project` 查看指定项目（精简与 `--full` 都附带同口径的本项目避坑 `pitfalls` 、同类项目避坑 `related_pitfalls` 和相关正式方法 `related_methods`，`--full` 另含全文；回答项目情况时一并说明问题点与措施，启动同类项目先参考 `related_pitfalls`）；必要时查询 `tasks`、`search`、`graph` |
-| 记录进展或修订 | 先核对既有项目和事实，用 `record-intent-json` 写入（不确定时先 `--dry-run`，字段见 `schema --command record-intent-json`）；写后复查。误写用 `undo` 排除；只记录不冒头用 `visibility: 只留档`（`不进周报` 仍进项目摘要） |
+| 查看工作、恢复项目背景 | 先 `brief`（近期项目、等待/阻塞任务；`recent_items` 按事项一行一条列出最后的推进工具、日期和进度，如 `项目A｜宣传文案｜Antigravity｜12-16｜第二稿待改`），再用 `context --project` 查看指定项目（精简与 `--full` 都附带同口径的本项目避坑 `pitfalls` 、同类项目避坑 `related_pitfalls` 和相关正式方法 `related_methods`，`--full` 另含全文；回答项目情况时一并说明问题点与措施，启动同类项目先参考 `related_pitfalls`）；`context` 的未完成任务带 `last_tool` 与 `progress_line`，回答时说明各事项最后在哪个工具推进，要接手的事项最近在别的工具推进过时先提醒；必要时查询 `tasks`、`search`、`graph` |
+| 记录进展或修订 | 先核对既有项目和事实，用 `record-intent-json` 写入，`source` 必填、填当前工具自己的名字（不确定时先 `--dry-run`，字段见 `schema --command record-intent-json`）；写后复查。误写用 `undo` 排除；只记录不冒头用 `visibility: 只留档`（`不进周报` 仍进项目摘要） |
 | 复用经验、阶段复盘 | 检索相关问题与方法，核对适用条件，执行后验证；阶段收尾可用只读 `retro` 汇总证据并生成方法候选草稿 |
 | 生成周报 | 指定日期 `preview --raw` 与 `preview --draft-review`（来源已关联的整理稿草稿，看 `draft_notes` 与 `export_ready`），逐项核对来源、去重和统计口径，再导出 |
 | 看板 | `dashboard` 导出 JSON 与静态 HTML 到 Vault 之外 |

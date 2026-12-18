@@ -220,6 +220,7 @@ python3 skills/obsidian-worklog/scripts/record_worklog.py brief --pretty
 
 | 版本 | 主要变化 |
 |---|---|
+| 1.44.0 | 推进工具：`source` 必填并新增 `Claude 云端项目`；`brief` 新增 `recent_items`（项目｜事项｜工具｜日期｜进度），`context` 任务带 `last_tool`、`progress_line`，`changes` 带 `tool`；旧记录兼容显示 |
 | 1.43.0 | 一个事项一条主记录：任务可关联其他项目的主事项（`task-update --primary-task-id`）；新增 `possible_cross_project_duplicate`、`linked_reference_task` 预检；周报底稿标出跨项目重复、导出前须二选一；新增只读 `audit-duplicates` |
 | 1.42.0 | `record-intent-json` 支持批量与 `new_project`（随首条记录建项目）；`add-project` 周报分组可省略；新增 `process_step` 预检 |
 | 1.41.1 | 拒绝修订旧版本以防修订链分叉，`audit-integrity` 检出 `revision_forks` 并可修复；`keep_open` 节点不再被后续节点自动关闭 |

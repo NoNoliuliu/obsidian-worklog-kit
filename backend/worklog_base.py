@@ -45,10 +45,17 @@ VALID_PROJECT_STATUSES = {"进行中", "已完成", "暂停", "待确认"}
 VALID_TRACK_TYPES = {"主线", "支线", "子任务"}
 VALID_RELATION_TYPES = {"顺序", "分叉", "子任务", "汇合"}
 VALID_KINDS = {"进展", "产出", "反馈", "状态变化", "计划"}
-VALID_SOURCES = {"WorkBuddy", "Claude Code", "Codex", "Doubao Work", "Qwen Office", "QoderWork", "Antigravity",
-                 "DeepSeek Harness", "手工记录", "历史Excel", "Obsidian历史"}
+VALID_SOURCES = {"WorkBuddy", "Claude Code", "Claude 云端项目", "Codex", "Doubao Work", "Qwen Office", "QoderWork",
+                 "Antigravity", "DeepSeek Harness", "手工记录", "历史Excel", "Obsidian历史"}
+# Tools that move work forward today; record-intent-json asks for one of these by name (推进工具).
+ACTIVE_TOOLS = ("Antigravity", "Claude Code", "Claude 云端项目", "Codex", "WorkBuddy", "DeepSeek Harness")
 SOURCE_ALIASES = {"Doubao": "Doubao Work", "豆包": "Doubao Work", "Qwen": "Qwen Office",
-                  "千问办公": "Qwen Office", "Claude": "Claude Code", "DSH": "DeepSeek Harness"}
+                  "千问办公": "Qwen Office", "Claude": "Claude Code", "DSH": "DeepSeek Harness",
+                  "DeepSeek": "DeepSeek Harness", "反重力": "Antigravity", "Gemini": "Antigravity",
+                  "Claude云端项目": "Claude 云端项目", "Claude云端": "Claude 云端项目", "Claude 云端": "Claude 云端项目",
+                  "云端项目": "Claude 云端项目", "Claude Projects": "Claude 云端项目", "Claude Project": "Claude 云端项目"}
+# Older records carry import markers instead of a tool; shown as such rather than guessed.
+SOURCE_DISPLAY = {"历史Excel": "历史导入", "Obsidian历史": "历史导入"}
 
 
 def normalize_source(value: Any) -> str:
@@ -58,6 +65,30 @@ def normalize_source(value: Any) -> str:
     if source not in VALID_SOURCES:
         raise WorklogError(f"source 必须是：{'、'.join(sorted(VALID_SOURCES))}（收到：{raw}）")
     return source
+
+
+def display_tool(source: Any) -> str:
+    """推进工具 as shown in brief/context; old records without a tool stay readable."""
+    raw = str(source or "").strip()
+    if not raw:
+        return "未记录"
+    return SOURCE_DISPLAY.get(raw, SOURCE_ALIASES.get(raw, raw))
+
+
+# Summaries usually open with their own date ("12/18 ", "12月17日，"); the line already shows it.
+_LEADING_DATE = re.compile(r"^(?:\d{4}[-/年])?\d{1,2}[/月-]\d{1,2}日?(?:\s*[—–~至-]+\s*(?:\d{1,2}[/月-])?\d{1,2}日?)?(?:[（(]周.[）)])?(?:\s*\d{1,2}:\d{2})?[\s，,：:]*")
+
+
+def progress_line(project: Any, task: Any, tool: Any, occurred_at: Any, progress: Any,
+                  *, today: date | None = None, progress_chars: int = 40) -> str:
+    """One line per item: 项目｜事项｜工具｜日期｜进度 (date as MM-DD within the current year)."""
+    day = str(occurred_at or "")[:10]
+    if len(day) == 10 and day[:4] == str((today or date.today()).year):
+        day = day[5:]
+    text = _LEADING_DATE.sub("", " ".join(str(progress or "").split()), count=1) or " ".join(str(progress or "").split())
+    if progress_chars > 0 and len(text) > progress_chars:
+        text = text[:progress_chars].rstrip() + "…"
+    return "｜".join(str(part or "").strip() or "—" for part in (project, task, tool, day, text))
 VALID_WORK_TYPES = {"项目", "持续工作", "单次事项"}
 VALID_PROJECT_MODES = {"bounded", "ongoing"}
 VALID_INTENT_TYPES = {"更新任务", "新任务", "支线", "成果", "状态变化", "单次事项"}

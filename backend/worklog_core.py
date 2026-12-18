@@ -10,8 +10,8 @@ from worklog_base import (  # noqa: F401
     _extract_section, _file_hash, _normalize, _now, _parse_frontmatter, _parse_frontmatter_text,
     _safe_filename, _safe_yaml, _search_normalize, _timed_method, _write_if_changed, audit_structure,
     completed_project_findings, contextmanager, copy, date, datetime, default_project_parent,
-    defaultdict, fcntl, finding, hashlib, json, msvcrt, normalize_source, os,
-    project_structure_findings, re, shutil, threading, time, timedelta, uuid, yaml
+    defaultdict, display_tool, fcntl, finding, hashlib, json, msvcrt, normalize_source, os,
+    progress_line, project_structure_findings, re, shutil, threading, time, timedelta, uuid, yaml
 )
 from worklog_materials import MaterialsMixin
 from worklog_knowledge import KnowledgeMixin
@@ -610,10 +610,17 @@ class WorklogStore(MaterialsMixin, KnowledgeMixin, SearchMixin, ViewsMixin, Inte
         for task in tasks:
             primary = all_tasks.get(str(task.get("primary_task_id") or ""))
             source_id = primary["task_id"] if primary else task["task_id"]
-            row = {**task, "current_progress": latest.get(source_id, {}).get("summary", ""),
-                   "next_action": latest.get(source_id, {}).get("next_action", ""),
-                   "progress_at": latest.get(source_id, {}).get("occurred_at", ""),
+            node = latest.get(source_id, {})
+            row = {**task, "current_progress": node.get("summary", ""),
+                   "next_action": node.get("next_action", ""),
+                   "progress_at": node.get("occurred_at", ""),
                    "description_role": "背景说明；当前进展与下一步以最新有效工作节点为准"}
+            if node:
+                # 推进工具: where this item last moved forward (the primary's tool for a linked reference).
+                row["last_tool"] = display_tool(node.get("source"))
+                row["progress_line"] = progress_line(
+                    task.get("project_name"), task.get("title"), row["last_tool"],
+                    node.get("occurred_at"), node.get("summary"))
             if primary:
                 row["primary_task"] = {"task_id": primary["task_id"], "title": primary.get("title"),
                                        "project_name": primary.get("project_name"), "status": primary.get("status")}

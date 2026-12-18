@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from settings import load_settings
-from worklog_core import WorklogError, WorklogStore
+from worklog_core import ACTIVE_TOOLS, WorklogError, WorklogStore, display_tool, progress_line
 from worklog_guard import SCHEMAS, classify_intent, intent_warnings, plan_intent, unacknowledged
 from worklog_knowledge import select_pitfalls
 
@@ -40,6 +40,8 @@ CONTEXT_TASK_FIELDS = (
     "task_id", "title", "status", "next_action", "latest_node_id", "required",
 )
 CONTEXT_TASK_LINK_FIELDS = ("primary_task", "linked_references")  # only shown when present
+# 推进工具: last tool, date and progress of each item, e.g. "项目A｜宣传文案｜Antigravity｜12-16｜第二稿待改".
+CONTEXT_TASK_TOOL_FIELDS = ("last_tool", "progress_line")  # only shown when the task has a node
 CONTEXT_NODE_FIELDS = (
     "node_id", "task_id", "occurred_at", "kind", "status", "summary",
     "next_action", "source", "related_path",
@@ -118,10 +120,21 @@ def emit(payload, code: int = 0, *, compact: bool = False) -> int:
 BATCH_LIMIT = 20
 
 
+def require_tool_source(items: list[Any]) -> None:
+    """record-intent-json must say which tool moved the work (推进工具); no silent 手工记录 default."""
+    missing = [index for index, item in enumerate(items)
+               if isinstance(item, dict) and not str(item.get("source") or "").strip()]
+    if missing:
+        where = "" if len(items) == 1 else f"第 {'、'.join(str(i) for i in missing)} 条（从 0 计）"
+        raise WorklogError(f"{where}缺少 source：填写当前推进工具名（{'、'.join(ACTIVE_TOOLS)}）；"
+                           "用户口述、非 AI 完成的工作填“手工记录”")
+
+
 def run_intent_batch(store: WorklogStore, items: list[Any], *, dry_run: bool) -> int:
     """Several record intents in one call: all pre-checked first, written only if none is blocked."""
     if not items or len(items) > BATCH_LIMIT or not all(isinstance(item, dict) for item in items):
         raise WorklogError(f"批量记录须为 1–{BATCH_LIMIT} 个 JSON 对象组成的数组")
+    require_tool_source(items)
     nodes = store.list_nodes(effective_only=False)
     projects = store.list_projects()
     tasks = store.list_tasks()
@@ -259,6 +272,33 @@ def _clip(value: Any, limit: int) -> Any:
 
 TASK_UPDATES_PER_PROJECT = 3
 TASK_UPDATE_DEFAULT_DAYS = 7
+BRIEF_ITEM_LIMIT = 20
+
+
+def recent_item_lines(
+    projects: list[dict[str, Any]], tasks: list[dict[str, Any]], nodes: list[dict[str, Any]], *,
+    since: date, today: date | None = None, limit: int = BRIEF_ITEM_LIMIT,
+) -> tuple[list[str], int]:
+    """One line per item moved inside the window, newest first: 项目｜事项｜工具｜日期｜进度.
+
+    Answers "which tool did I last push this in" when one project's items are handled in
+    different AI tools. Archived-only (只留档) notes are skipped, as in recent_task_updates.
+    """
+    names = {item.get("project_id"): item.get("name") for item in projects}
+    node_by_id = {node.get("node_id"): node for node in nodes}
+    rows = []
+    for task in tasks:
+        node = node_by_id.get(task.get("latest_node_id"))
+        if not node or node.get("muted") or task.get("project_id") not in names:
+            continue
+        occurred = str(node.get("occurred_at") or "")
+        if occurred[:10] < since.isoformat():
+            continue
+        rows.append((occurred, progress_line(names[task.get("project_id")], task.get("title"),
+                                             display_tool(node.get("source")), occurred, node.get("summary"),
+                                             today=today)))
+    rows.sort(key=lambda row: row[0], reverse=True)
+    return [line for _, line in rows[:limit]], max(len(rows) - limit, 0)
 
 
 def recent_task_updates(
@@ -282,6 +322,7 @@ def recent_task_updates(
         grouped.setdefault(str(task.get("project_id") or ""), []).append({
             "task": task.get("title"),
             "status": task.get("status"),
+            "tool": display_tool(node.get("source")),
             "occurred_at": occurred,
             "summary": _clip(node.get("summary"), summary_chars) if summary_chars > 0 else node.get("summary"),
             "next_action": _clip(node.get("next_action"), summary_chars) if summary_chars > 0 else node.get("next_action"),
@@ -312,11 +353,11 @@ def list_changes(
                 "project": visible[node.get("project_id")].get("name"), "task_id": node.get("task_id") or "",
                 "title": task.get("title") or ("（项目级记录）" if not node.get("task_id") else ""),
                 "status": task.get("status") or "",
-                "occurred_at": "", "kind": "", "summary": "", "nodes_in_window": 0,
+                "occurred_at": "", "kind": "", "tool": "", "summary": "", "nodes_in_window": 0,
             }
         row["nodes_in_window"] += 1
         if occurred > row["occurred_at"]:
-            row.update(occurred_at=occurred, kind=node.get("kind") or "",
+            row.update(occurred_at=occurred, kind=node.get("kind") or "", tool=display_tool(node.get("source")),
                        summary=_clip(node.get("summary"), summary_chars) if summary_chars > 0 else node.get("summary"))
     return sorted(rows.values(), key=lambda item: item["occurred_at"], reverse=True)
 
@@ -414,7 +455,8 @@ def compact_project_context(context: dict[str, Any], summary_chars: int = 500) -
     return {
         "project": select(context.get("project", {}), CONTEXT_PROJECT_FIELDS),
         "open_tasks": [{**select(item, CONTEXT_TASK_FIELDS),
-                        **{key: item[key] for key in CONTEXT_TASK_LINK_FIELDS if item.get(key)}}
+                        **{key: item[key] for key in CONTEXT_TASK_TOOL_FIELDS + CONTEXT_TASK_LINK_FIELDS
+                           if item.get(key)}}
                        for item in open_tasks],
         "recent_nodes": [select(item, CONTEXT_NODE_FIELDS) for item in recent_nodes],
         "work_lines": [lane(item) for item in context.get("work_lines", [])],
@@ -535,8 +577,13 @@ def build_brief(
         for task in tasks
         if task.get("status") in {"等待中", "阻塞", "待确认"} and task.get("project_id") in visible_names
     ]
+    items, items_more = recent_item_lines(
+        visible, tasks, nodes or [], since=(today or date.today()) - timedelta(days=since_days), today=today,
+    ) if nodes else ([], 0)
     return {
         "since_days": since_days,
+        **({"recent_items": items} if items else {}),
+        **({"recent_items_more": items_more} if items_more else {}),
         "recent_projects": [
             with_pitfalls({key: item[key] for key in ("name", "project_status", "last_activity_at", "latest_summary", "next_action",
                                                       "open_task_count", "recent_task_updates", "more_task_updates") if key in item})
@@ -971,6 +1018,7 @@ def main(argv: list[str] | None = None) -> int:
             items = payload if isinstance(payload, list) else (payload.get("items") if isinstance(payload.get("items"), list) else None)
             if items is not None:
                 return run_intent_batch(store, items, dry_run=args.dry_run)
+            require_tool_source([payload])
             project_ref = str(payload.get("project_id") or payload.get("project") or "").strip()
             project = store.get_project(project_ref) if project_ref else None
             visibility_warnings = intent_warnings(project)

@@ -326,7 +326,7 @@ INTENT_SCHEMA: dict[str, Any] = {
         "node_status": {"enum": ["待开始", "进行中", "等待中", "阻塞", "已完成", "待确认"]},
         "task_status": {"enum": ["", "待开始", "进行中", "等待中", "阻塞", "已完成", "待确认"]},
         "kind": {"enum": ["进展", "产出", "反馈", "状态变化", "计划"]},
-        "source": {"type": "string", "description": "WorkBuddy、Claude Code、Codex、Doubao Work、Qwen Office 等"},
+        "source": {"type": "string", "description": "推进工具，必填，填当前工具名：Antigravity、Claude Code、Claude 云端项目、Codex、WorkBuddy、DeepSeek Harness；用户口述的非 AI 工作填 手工记录"},
         "occurred_at": {"type": "string", "description": "ISO 时间；默认当前时间"},
         "related_path": {"type": "string"},
         "include_in_report": {"type": "boolean"},
